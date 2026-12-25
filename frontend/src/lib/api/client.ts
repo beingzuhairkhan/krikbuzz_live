@@ -20,6 +20,7 @@ const API_BASE = (
   .trim()
   .replace(/\/+$/, "");
 const REQUEST_TIMEOUT_MS = 12_000;
+const AUTH_REQUEST_TIMEOUT_MS = 90_000;
 
 export class ApiError extends Error {
   constructor(
@@ -146,11 +147,13 @@ export const api = {
   signup: (input: { name: string; email: string; password: string }) =>
     request<AuthResponse>("/api/auth/signup", {
       method: "POST",
+      timeoutMs: AUTH_REQUEST_TIMEOUT_MS,
       body: JSON.stringify(input),
     }),
   login: (input: { email: string; password: string }) =>
     request<AuthResponse>("/api/auth/login", {
       method: "POST",
+      timeoutMs: AUTH_REQUEST_TIMEOUT_MS,
       body: JSON.stringify(input),
     }),
   me: (token: string) =>

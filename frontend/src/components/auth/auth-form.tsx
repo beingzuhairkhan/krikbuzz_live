@@ -5,7 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { ApiError, api } from "@/lib/api/client";
@@ -23,6 +23,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
   const setAuth = useAuthStore((state) => state.setAuth);
   const [showPassword, setShowPassword] = useState(false);
+  const [waitedSeconds, setWaitedSeconds] = useState(0);
   const schema = useMemo(
     () =>
       authSchema.superRefine((values, context) => {
@@ -58,6 +59,17 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     },
   });
 
+  useEffect(() => {
+    if (!auth.isPending) {
+      setWaitedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const update = () => setWaitedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [auth.isPending]);
+
   const onSubmit = form.handleSubmit((values) => auth.mutate(values));
   const error = auth.error;
   const message = error instanceof ApiError && error.status === 401
@@ -91,6 +103,14 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           {isSignup && <span className="field-hint">Use at least 8 characters. Your password is sent only to the backend over HTTPS in production.</span>}
         </div>
         {message && <div className="inline-notice error-copy" role="alert">{message}</div>}
+        {auth.isPending && (
+          <p aria-live="polite" className="auth-server-wait" role="status">
+            <LoaderCircle aria-hidden="true" className="spin" size={15} />
+            {waitedSeconds < 60
+              ? `Waking up the server · ${60 - waitedSeconds}s remaining`
+              : `Server is still waking up · ${waitedSeconds}s elapsed`}
+          </p>
+        )}
         <button className="button button-lime auth-submit" disabled={auth.isPending} type="submit">
           {auth.isPending ? <><LoaderCircle className="spin" size={17} /> {isSignup ? "Creating account…" : "Signing in…"}</> : isSignup ? "Create fan account" : "Sign in"}
         </button>
