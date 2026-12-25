@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, LoaderCircle, LockKeyhole, Send } from "lucide-react";
+import { ArrowDown, LoaderCircle, LockKeyhole, Send, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/api/client";
@@ -16,6 +16,7 @@ export function ChatPanel({ matchId, compact = false }: { matchId: string; compa
   const messages = useMatchStore((state) => state.chat);
   const setMessages = useMatchStore((state) => state.setChat);
   const upsertMessage = useMatchStore((state) => state.upsertChat);
+  const removeMessage = useMatchStore((state) => state.removeChat);
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
   const [notice, setNotice] = useState("");
@@ -79,6 +80,17 @@ export function ChatPanel({ matchId, compact = false }: { matchId: string; compa
       setNotice("");
       void queryClient.invalidateQueries({ queryKey: ["chat", matchId] });
     },
+  });
+  const remove = useMutation({
+    mutationFn: (messageId: string) => {
+      if (!token) throw new ApiError("Sign in as an admin to remove messages.", 401);
+      return api.deleteChat(matchId, token, messageId);
+    },
+    onSuccess: (_result, messageId) => {
+      removeMessage(messageId);
+      void queryClient.invalidateQueries({ queryKey: ["chat", matchId] });
+    },
+    onError: (error) => setNotice(error instanceof Error ? error.message : "Could not remove message."),
   });
 
   const loadOlder = async () => {
@@ -162,6 +174,11 @@ export function ChatPanel({ matchId, compact = false }: { matchId: string; compa
                 <div className="chat-message-meta"><strong>{message.userName}</strong><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></div>
                 <p>{message.text}</p>
               </div>
+              {user?.role === "admin" && (message.id || message._id) && (
+                <button aria-label={`Delete message from ${message.userName}`} className="chat-delete-button" disabled={remove.isPending} onClick={() => remove.mutate(message.id ?? message._id!)} type="button">
+                  <Trash2 aria-hidden="true" size={14} />
+                </button>
+              )}
             </article>
           ))
         )}

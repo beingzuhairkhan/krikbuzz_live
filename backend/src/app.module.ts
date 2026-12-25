@@ -22,6 +22,7 @@ import { QueuesModule } from './queues/queues.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { LatencyInterceptor } from './common/interceptors/latency.interceptor';
 import { RequestIdMiddleware } from './common/interceptors/request-id.middleware';
+import { AdminModule } from './admin/admin.module';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { RequestIdMiddleware } from './common/interceptors/request-id.middleware
     AskModule,
     AiModule,
     QueuesModule,
+    AdminModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

@@ -5,19 +5,40 @@ import { ArrowUpRight, CircleDot, Radio, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { deliveryLabel } from "@/lib/cricket";
 import { useMatchStore } from "@/stores/match.store";
-import type { MatchSnapshot } from "@/types/api";
+import type { Delivery, MatchSnapshot } from "@/types/api";
+import { useEffect, useState } from "react";
 import { ConnectionStatusBadge } from "./connection-status";
 import { TeamBadge } from "./team-badge";
+
+function ballTone(delivery: Delivery): string {
+  if (delivery.wicket) return "wicket";
+  if (delivery.runsOffBat === 4) return "four";
+  if (delivery.runsOffBat === 6) return "six";
+  return Object.values(delivery.extras).some((runs) => runs > 0) ? "extra" : "";
+}
 
 export function LiveScoreboard({ match }: { match: MatchSnapshot }) {
   const deliveries = useMatchStore((state) => state.deliveries);
   const connection = useMatchStore((state) => state.connection);
   const reduceMotion = useReducedMotion();
   const recent = deliveries.slice(-6);
+  const inningsDeliveries = deliveries.filter((delivery) => delivery.cycle === match.cycle && delivery.innings === match.innings);
+  const latestDelivery = inningsDeliveries.at(-1);
+  const currentOver = latestDelivery
+    ? inningsDeliveries.filter((delivery) => delivery.over === latestDelivery.over)
+    : [];
+  const [wicketFlashSeq, setWicketFlashSeq] = useState<number | null>(null);
   const isLive = match.status === "live";
 
+  useEffect(() => {
+    if (!latestDelivery?.wicket) return;
+    setWicketFlashSeq(latestDelivery.seq);
+    const timeout = window.setTimeout(() => setWicketFlashSeq(null), 700);
+    return () => window.clearTimeout(timeout);
+  }, [latestDelivery?.seq, latestDelivery?.wicket]);
+
   return (
-    <section aria-label="Live scoreboard" className="score-hero">
+    <section aria-label="Live scoreboard" className={`score-hero ${wicketFlashSeq === latestDelivery?.seq ? "wicket-flash" : ""}`}>
       <div className="score-hero-glow" aria-hidden="true" />
       <div className="pitch-lines" aria-hidden="true" />
       <div className="score-hero-top">
@@ -75,7 +96,7 @@ export function LiveScoreboard({ match }: { match: MatchSnapshot }) {
             {recent.length > 0 ? recent.map((delivery) => (
               <motion.span
                 animate={reduceMotion ? undefined : { scale: [0.7, 1] }}
-                className={`ball-chip ${delivery.wicket ? "wicket" : deliveryLabel(delivery) === "4" ? "four" : deliveryLabel(delivery) === "6" ? "six" : deliveryLabel(delivery).startsWith("W") || deliveryLabel(delivery).startsWith("N") ? "extra" : ""}`}
+                className={`ball-chip ${ballTone(delivery)}`}
                 key={`${delivery.matchId}-${delivery.seq}`}
                 title={`Over ${delivery.over}, ball ${delivery.ballInOver}: ${deliveryLabel(delivery)}`}
                 transition={{ duration: 0.18 }}
@@ -86,6 +107,18 @@ export function LiveScoreboard({ match }: { match: MatchSnapshot }) {
           </div>
         </div>
       </div>
+      {currentOver.length > 0 && (
+        <div className="current-over-row">
+          <span className="score-stat-label">CURRENT OVER</span>
+          <div aria-label="Current over deliveries" className="ball-strip">
+            {currentOver.map((delivery) => {
+              const label = deliveryLabel(delivery);
+              const tone = ballTone(delivery);
+              return <span className={`ball-chip ${tone}`} key={`over-${delivery.seq}`} title={`Ball ${delivery.ballInOver}: ${label}`}>{label}</span>;
+            })}
+          </div>
+        </div>
+      )}
       <Link aria-label="Open full live centre" className="score-hero-link" href={`/match/${match.publicId}`}>
         <ArrowUpRight aria-hidden="true" size={17} />
       </Link>

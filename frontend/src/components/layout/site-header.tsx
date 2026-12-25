@@ -75,6 +75,11 @@ function SiteHeaderContent() {
                   <DropdownMenu.Content align="end" className="menu-content" sideOffset={10}>
                     <DropdownMenu.Label className="menu-label">{user.email}</DropdownMenu.Label>
                     <DropdownMenu.Separator className="menu-separator" />
+                    {user.role === "admin" && (
+                      <DropdownMenu.Item asChild>
+                        <Link className="menu-item" href="/admin">Admin console</Link>
+                      </DropdownMenu.Item>
+                    )}
                     <DropdownMenu.Item asChild>
                       <Link className="menu-item" href="/profile">
                         <CircleUserRound size={16} /> Profile

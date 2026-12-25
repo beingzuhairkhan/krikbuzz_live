@@ -1,5 +1,6 @@
 import {
   Body,
+  Delete,
   Controller,
   Get,
   HttpCode,
@@ -21,6 +22,8 @@ import { ChatService } from './chat.service';
 import { ChatDto } from '../matches/matches.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { JwtPayload } from '../auth/jwt-payload.interface';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 
 @ApiTags('chat')
 @Controller('api/matches/:id/chat')
@@ -51,5 +54,15 @@ export class ChatController {
   @ApiQuery({ name: 'before', required: false })
   history(@Param('id') id: string, @Query('before') before?: string) {
     return this.chat.history(id, before);
+  }
+
+  @Delete(':messageId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Admin: delete a chat message' })
+  deleteMessage(@Param('id') id: string, @Param('messageId') messageId: string) {
+    return this.chat.deleteByAdmin(id, messageId);
   }
 }

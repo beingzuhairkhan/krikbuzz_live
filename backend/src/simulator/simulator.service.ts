@@ -214,6 +214,28 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     this.watchdogTimer.unref();
   }
 
+  startByAdmin(): { running: true } {
+    this.shuttingDown = false;
+    const interval = this.config.get<number>("SIMULATOR_INTERVAL_MS") ?? 1000;
+    simulatorRuntime.running = true;
+    if (!this.watchdogTimer) {
+      this.watchdogTimer = setInterval(() => this.watchdog(interval), 2000);
+      this.watchdogTimer.unref();
+    }
+    this.startTicking(interval);
+    return { running: true };
+  }
+
+  async stopByAdmin(): Promise<{ running: false }> {
+    simulatorRuntime.running = false;
+    if (this.tickTimer) clearInterval(this.tickTimer);
+    this.tickTimer = null;
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = null;
+    await this.activeTick;
+    return { running: false };
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.shuttingDown = true;
     if (this.tickTimer) clearInterval(this.tickTimer);
@@ -314,7 +336,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     await this.simulateOneDelivery(DEMO_PUBLIC_ID);
   }
 
-  async startNewCycle(match: MatchDocument): Promise<void> {
+  async startNewCycle(match: MatchDocument, force = false): Promise<void> {
     const session = await this.matches.startSession();
     let rolled = false;
     try {
@@ -324,7 +346,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             {
               publicId: match.publicId,
               cycle: match.cycle,
-              status: "completed",
+              status: force ? match.status : "completed",
             },
             {
               $inc: { cycle: 1, version: 1 },
@@ -367,6 +389,14 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     } finally {
       await session.endSession();
     }
+  }
+
+  async startCycleByAdmin(publicId: string): Promise<{ cycle: number }> {
+    const match = await this.matches.findOne({ publicId }).exec();
+    if (!match) throw new NotFoundException("Match not found");
+    await this.startNewCycle(match, true);
+    const updated = await this.matches.findOne({ publicId }).select({ cycle: 1 }).lean().exec();
+    return { cycle: updated?.cycle ?? match.cycle };
   }
 
   /** Advances the match by one delivery using a transaction. */

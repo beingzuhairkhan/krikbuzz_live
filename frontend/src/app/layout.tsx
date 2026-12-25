@@ -16,10 +16,8 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   manifest: "/manifest.webmanifest",
-  title: {
-    default: "Krikbuzz Live — Every ball. Every moment.",
-    template: "%s · Krikbuzz Live",
-  },
+  title: { default: "Krikbuzz Live", template: "%s | Krikbuzz Live" },
+  icons: { icon: [{ url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" }, { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" }, { url: "/favicon.ico", sizes: "any" }], apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }] },
   description:
     "Live cricket scores, ball-by-ball commentary and a matchday fan stand.",
 };

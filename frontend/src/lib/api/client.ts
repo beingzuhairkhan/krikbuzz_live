@@ -192,6 +192,17 @@ export const api = {
         body: JSON.stringify({ text }),
       },
     ),
+  deleteChat: (id: string, token: string, messageId: string) =>
+    request<{ deleted: true }>(`/api/matches/${encode(id)}/chat/${encode(messageId)}`, {
+      method: "DELETE",
+      token,
+    }),
+  startSimulator: (token: string) =>
+    request<{ running: true }>("/api/admin/simulator/start", { method: "POST", token }),
+  stopSimulator: (token: string) =>
+    request<{ running: false }>("/api/admin/simulator/stop", { method: "POST", token }),
+  startCycle: (id: string, token: string) =>
+    request<{ cycle: number }>(`/api/admin/matches/${encode(id)}/cycle`, { method: "POST", token }),
   ask: (id: string, question: string) =>
     request<{ answer: string }>(`/api/matches/${encode(id)}/ask`, {
       method: "POST",

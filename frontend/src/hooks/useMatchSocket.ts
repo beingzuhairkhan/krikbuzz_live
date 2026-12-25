@@ -230,6 +230,10 @@ export function useMatchSocket(matchId: string): void {
           const item = normalizeChat(event, matchId);
           if (item) useMatchStore.getState().upsertChat(item);
           void queryClient.invalidateQueries({ queryKey: ["chat", matchId] });
+        } else if (event.type === "chat_deleted") {
+          const payload = isRecord(event.payload) ? event.payload : event;
+          if (typeof payload.messageId === "string") useMatchStore.getState().removeChat(payload.messageId);
+          void queryClient.invalidateQueries({ queryKey: ["chat", matchId] });
         } else if (event.type === "leaderboard") {
           const payload = isRecord(event.payload) ? event.payload : event;
           if (Array.isArray(payload.entries)) {

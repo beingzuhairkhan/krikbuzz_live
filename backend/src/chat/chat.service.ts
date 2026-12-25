@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import {
@@ -164,5 +164,30 @@ export class ChatService {
       messages,
       nextCursor: hasMore ? String(messages[messages.length - 1]._id) : null,
     };
+  }
+
+  async deleteByAdmin(matchId: string, messageId: string): Promise<{ deleted: true }> {
+    if (!Types.ObjectId.isValid(messageId)) throw new NotFoundException("Chat message not found");
+    const session = await this.chats.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const result = await this.chats.deleteOne(
+          { _id: new Types.ObjectId(messageId), matchId },
+          { session },
+        ).exec();
+        if (result.deletedCount !== 1) throw new NotFoundException("Chat message not found");
+        await this.outbox.create([{
+          eventId: `chat-deleted:${messageId}`,
+          matchId,
+          type: "chat_deleted",
+          seq: 0,
+          payload: { type: "chat_deleted", matchId, messageId },
+        }], { session, ordered: true });
+      });
+    } finally {
+      await session.endSession();
+    }
+    void this.outboxPublisher.publishPending();
+    return { deleted: true };
   }
 }

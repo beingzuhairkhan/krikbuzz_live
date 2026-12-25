@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ReactNode } from "react";
+import { ReactNode, useEffect } from "react";
 import { ApiError, api } from "@/lib/api/client";
 import { useMatchSocket } from "@/hooks/useMatchSocket";
 import { useMatchStore } from "@/stores/match.store";
@@ -53,6 +53,11 @@ export function MatchShell({ matchId, children }: { matchId: string; children: R
     },
   });
   const snapshot = match?.publicId === matchId ? match : query.data;
+  useEffect(() => {
+    document.title = snapshot
+      ? `${snapshot.teamA.short} ${snapshot.runs}/${snapshot.wickets} vs ${snapshot.teamB.short} | Krikbuzz Live`
+      : "Krikbuzz Live";
+  }, [snapshot?.teamA.short, snapshot?.teamB.short, snapshot?.runs, snapshot?.wickets]);
 
   if (
     (!snapshot || snapshot.publicId !== matchId) &&

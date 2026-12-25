@@ -38,6 +38,7 @@ interface MatchState {
   upsertCommentary: (item: Commentary) => void;
   setChat: (items: ChatMessage[]) => void;
   upsertChat: (item: ChatMessage) => void;
+  removeChat: (id: string) => void;
   setLeaderboard: (items: LeaderboardEntry[]) => void;
 }
 
@@ -221,5 +222,7 @@ export const useMatchStore = create<MatchState>((set, get) => ({
       }
       return { chat: [...state.chat, item].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)) };
     }),
+  removeChat: (id) =>
+    set((state) => ({ chat: state.chat.filter((item) => item.id !== id && item._id !== id) })),
   setLeaderboard: (leaderboard) => set({ leaderboard }),
 }));

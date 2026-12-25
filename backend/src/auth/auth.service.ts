@@ -3,8 +3,10 @@ import {
   ConflictException,
   UnauthorizedException,
   Logger,
+  OnModuleInit,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import * as bcrypt from 'bcrypt';
@@ -18,13 +20,36 @@ export function normalizeEmail(email: string): string {
 }
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   private readonly logger = new Logger(AuthService.name);
 
   constructor(
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly jwt: JwtService,
+    private readonly config: ConfigService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    const email = normalizeEmail(this.config.get<string>('ADMIN_BOOTSTRAP_EMAIL') ?? '');
+    const password = this.config.get<string>('ADMIN_BOOTSTRAP_PASSWORD') ?? '';
+    const name = this.config.get<string>('ADMIN_BOOTSTRAP_NAME')?.trim() ?? '';
+    if (!email || !password || !name) {
+      this.logger.log('Admin bootstrap skipped: admin bootstrap settings are incomplete');
+      return;
+    }
+
+    try {
+      const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+      await this.userModel.findOneAndUpdate(
+        { email },
+        { $set: { name, email, passwordHash, role: 'admin' }, $setOnInsert: { points: 0 } },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      ).exec();
+      this.logger.log('Admin bootstrap account is ready');
+    } catch (error) {
+      this.logger.error('Admin bootstrap failed', error instanceof Error ? error.stack : undefined);
+    }
+  }
 
   private toUserResponse(u: UserDocument) {
     return {
