@@ -16,6 +16,7 @@ import {
 import { Suspense } from "react";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { useAuthStore } from "@/stores/auth.store";
+import { ThemeToggle } from "./theme-toggle";
 
 const primaryLinks = [
   { label: "Matches", href: "/matches" },
@@ -62,6 +63,7 @@ function SiteHeaderContent() {
             ))}
           </nav>
           <div className="header-actions">
+            <ThemeToggle />
             {user ? (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger aria-label="Open account menu" className="account-trigger">

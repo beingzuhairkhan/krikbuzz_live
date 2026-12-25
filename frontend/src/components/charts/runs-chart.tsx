@@ -39,15 +39,15 @@ export default function RunsChart({ deliveries }: { deliveries: Delivery[] }) {
     <div aria-label="Run progression by delivery" className="runs-chart" role="img">
       <ResponsiveContainer height="100%" width="100%">
         <LineChart data={data} margin={{ top: 10, right: 12, bottom: 4, left: -18 }}>
-          <CartesianGrid stroke="#25302d" strokeDasharray="3 5" vertical={false} />
-          <XAxis axisLine={false} dataKey="ball" tick={{ fill: "#82918b", fontSize: 10 }} tickLine={false} />
-          <YAxis axisLine={false} tick={{ fill: "#82918b", fontSize: 10 }} tickLine={false} />
+          <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 5" vertical={false} />
+          <XAxis axisLine={false} dataKey="ball" tick={{ fill: "var(--chart-text)", fontSize: 10 }} tickLine={false} />
+          <YAxis axisLine={false} tick={{ fill: "var(--chart-text)", fontSize: 10 }} tickLine={false} />
           <Tooltip
-            contentStyle={{ background: "#151d1b", border: "1px solid #293531", borderRadius: 10, color: "#eff5f0" }}
+            contentStyle={{ background: "var(--chart-surface)", border: "1px solid var(--chart-border)", borderRadius: 10, color: "var(--ink)" }}
             formatter={(value) => [`${value} runs`, "Score"]}
             labelFormatter={(label) => `Over.ball ${label}`}
           />
-          <Line activeDot={{ r: 4, fill: "#d9ff57", stroke: "#121716", strokeWidth: 2 }} dataKey="runs" dot={false} stroke="#d9ff57" strokeWidth={2.5} type="monotone" />
+          <Line activeDot={{ r: 4, fill: "var(--lime)", stroke: "var(--chart-surface)", strokeWidth: 2 }} dataKey="runs" dot={false} stroke="var(--lime)" strokeWidth={2.5} type="monotone" />
         </LineChart>
       </ResponsiveContainer>
     </div>
