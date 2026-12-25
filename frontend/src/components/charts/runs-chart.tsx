@@ -47,7 +47,7 @@ export default function RunsChart({ deliveries }: { deliveries: Delivery[] }) {
             formatter={(value) => [`${value} runs`, "Score"]}
             labelFormatter={(label) => `Over.ball ${label}`}
           />
-          <Line activeDot={{ r: 4, fill: "var(--lime)", stroke: "var(--chart-surface)", strokeWidth: 2 }} dataKey="runs" dot={false} stroke="var(--lime)" strokeWidth={2.5} type="monotone" />
+          <Line activeDot={{ r: 4, fill: "var(--chart-series)", stroke: "var(--chart-surface)", strokeWidth: 2 }} dataKey="runs" dot={false} stroke="var(--chart-series)" strokeWidth={2.5} type="monotone" />
         </LineChart>
       </ResponsiveContainer>
     </div>
