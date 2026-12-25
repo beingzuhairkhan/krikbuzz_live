@@ -51,6 +51,47 @@ export class InningsSummaryService implements OnModuleInit {
       }
       await this.generate(event.matchId, cycle, innings);
     }
+    // Recover completed innings even if the original request event was lost.
+    const groups = await this.deliveries
+      .aggregate([
+        {
+          $group: {
+            _id: { matchId: "$matchId", cycle: "$cycle", innings: "$innings" },
+            balls: { $sum: 1 },
+          },
+        },
+        { $sort: { "_id.matchId": 1, "_id.cycle": 1, "_id.innings": 1 } },
+      ])
+      .exec();
+    const matches = new Map<string, { cycle: number; innings: number }>();
+    for (const group of groups) {
+      const key = group._id.matchId as string;
+      const latest = matches.get(key);
+      if (
+        !latest ||
+        group._id.cycle > latest.cycle ||
+        (group._id.cycle === latest.cycle && group._id.innings > latest.innings)
+      ) {
+        matches.set(key, {
+          cycle: group._id.cycle,
+          innings: group._id.innings,
+        });
+      }
+    }
+    for (const group of groups) {
+      const latest = matches.get(group._id.matchId as string);
+      if (
+        !latest ||
+        group._id.cycle < latest.cycle ||
+        (group._id.cycle === latest.cycle && group._id.innings < latest.innings)
+      ) {
+        await this.generate(
+          group._id.matchId as string,
+          group._id.cycle as number,
+          group._id.innings as number,
+        );
+      }
+    }
   }
 
   private computeHighlights(balls: DeliveryDocument[]): Highlight[] {

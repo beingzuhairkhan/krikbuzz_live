@@ -198,11 +198,11 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
-    if (!this.config.get<boolean>("SIMULATOR_ENABLED")) {
+    if (this.config.get<boolean>("SIMULATOR_ENABLED") === false) {
       this.logger.log("Simulator disabled by configuration");
       return;
     }
-    const interval = this.config.get<number>("SIMULATOR_INTERVAL_MS") as number;
+    const interval = this.config.get<number>("SIMULATOR_INTERVAL_MS") ?? 1000;
     // Delay first tick so Mongo/Redis connections settle and leases can be acquired.
     this.startTimer = setTimeout(() => this.startTicking(interval), 2000);
     this.startTimer.unref();
@@ -382,8 +382,42 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
           `Demo match requires rosters for innings ${match.innings}`,
         );
       }
-      scoreState = emptyScoreState(striker, nonStriker, match.over + 1);
-      match.currentBowler = bowler;
+      scoreState = emptyScoreState(striker, nonStriker, 1);
+      const existing = await this.deliveries
+        .find({ matchId: publicId, cycle: match.cycle, innings: match.innings })
+        .sort({ seq: 1 })
+        .session(session)
+        .lean()
+        .exec();
+      for (const delivery of existing) {
+        const extras = delivery.extras;
+        const extra = extras.wide
+          ? "wide"
+          : extras.noball
+            ? "noball"
+            : extras.bye
+              ? "bye"
+              : extras.legbye
+                ? "legbye"
+                : null;
+        const extraRuns =
+          extras.wide + extras.noball + extras.bye + extras.legbye;
+        const batter = scoreState.striker;
+        const rebuilt = applyDelivery(
+          scoreState,
+          {
+            runsOffBat: delivery.runsOffBat,
+            extra,
+            extraRuns,
+            legal: delivery.legal,
+            wicket: (delivery.wicket as { playerOut: string; kind: DismissalKind } | null) ?? null,
+          },
+          batter,
+          delivery.bowlerId,
+        );
+        scoreState = rebuilt.nextState;
+        this.substituteBatter(scoreState, match);
+      }
     }
 
     const striker = scoreState.striker;

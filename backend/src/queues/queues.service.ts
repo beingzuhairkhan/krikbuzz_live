@@ -50,7 +50,7 @@ export class QueuesService implements OnModuleInit, OnModuleDestroy {
     const workerMode = this.config.get<string>("WORKER_MODE") ?? "auto";
     const enableWorker =
       workerMode === "true" ||
-      (workerMode === "auto" && this.config.get("NODE_ENV") !== "test");
+      (workerMode !== "false" && this.config.get("NODE_ENV") !== "test");
 
     if (enableWorker) {
       this.worker = new Worker<CommentaryJobData>(

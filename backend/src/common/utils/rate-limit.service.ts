@@ -1,8 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
-import { REDIS_PRIMARY } from '../../redis/redis.module';
-import { tooMany, unavailable, ApiException } from '../errors/api.errors';
+import { Inject, Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import Redis from "ioredis";
+import { REDIS_PRIMARY } from "../../redis/redis.module";
+import { tooMany, unavailable, ApiException } from "../errors/api.errors";
 
 @Injectable()
 export class RateLimitService {
@@ -30,13 +30,13 @@ export class RateLimitService {
       }
     } catch (err) {
       if (err instanceof ApiException) throw err;
-      throw unavailable('Rate limiter unavailable');
+      throw unavailable("Rate limiter unavailable");
     }
   }
 
   async consumeChat(userKey: string, matchId: string): Promise<void> {
-    const limit = this.config.get<number>('CHAT_RATE_LIMIT') as number;
-    const window = this.config.get<number>('CHAT_RATE_WINDOW_SECONDS') as number;
+    const limit = this.config.get<number>("CHAT_RATE_LIMIT") ?? 5;
+    const window = this.config.get<number>("CHAT_RATE_WINDOW_SECONDS") ?? 10;
     await this.consume(
       `ratelimit:chat:${matchId}:${userKey}`,
       limit,
@@ -46,13 +46,13 @@ export class RateLimitService {
   }
 
   async consumeAsk(userKey: string): Promise<void> {
-    const limit = this.config.get<number>('ASK_RATE_LIMIT') as number;
-    const window = this.config.get<number>('ASK_RATE_WINDOW_SECONDS') as number;
+    const limit = this.config.get<number>("ASK_RATE_LIMIT") as number;
+    const window = this.config.get<number>("ASK_RATE_WINDOW_SECONDS") as number;
     await this.consume(
       `ratelimit:ask:${userKey}`,
       limit,
       window,
-      'Too many AI requests',
+      "Too many AI requests",
     );
   }
 }

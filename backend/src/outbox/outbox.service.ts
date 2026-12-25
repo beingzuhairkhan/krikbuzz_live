@@ -4,15 +4,15 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
-} from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { ConfigService } from '@nestjs/config';
-import { Model } from 'mongoose';
-import Redis from 'ioredis';
-import { OutboxEvent, OutboxEventDocument } from '../database/schemas';
-import { REDIS_PRIMARY } from '../redis/redis.module';
-import { outboxBacklog } from '../observability/metrics';
-import { QueuesService } from '../queues/queues.service';
+} from "@nestjs/common";
+import { InjectModel } from "@nestjs/mongoose";
+import { ConfigService } from "@nestjs/config";
+import { Model } from "mongoose";
+import Redis from "ioredis";
+import { OutboxEvent, OutboxEventDocument } from "../database/schemas";
+import { REDIS_PRIMARY } from "../redis/redis.module";
+import { outboxBacklog } from "../observability/metrics";
+import { QueuesService } from "../queues/queues.service";
 
 @Injectable()
 export class OutboxService implements OnModuleInit, OnModuleDestroy {
@@ -29,7 +29,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    const poll = this.config.get<number>('OUTBOX_POLL_MS') as number;
+    const poll = this.config.get<number>("OUTBOX_POLL_MS") as number;
     this.timer = setInterval(() => void this.publishPending(), poll);
     this.timer.unref();
     // Also run immediately so a committed event isn't stuck until the first tick.
@@ -54,31 +54,28 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
 
   private async publishPendingBatch(): Promise<void> {
     try {
-      const batch = this.config.get<number>('OUTBOX_BATCH') as number;
+      const batch = this.config.get<number>("OUTBOX_BATCH") as number;
       const events = await this.outboxModel
-        .find({ status: 'pending' })
+        .find({ status: "pending" })
         .sort({ createdAt: 1, seq: 1 })
         .limit(batch)
         .exec();
       outboxBacklog.set(
-        await this.outboxModel.countDocuments({ status: 'pending' }).exec(),
+        await this.outboxModel.countDocuments({ status: "pending" }).exec(),
       );
       for (const ev of events) {
         try {
           const channel = `krikbuzz:match:${ev.matchId}`;
           const commitTs = ev.payload.commitTs;
           if (
-            ev.type === 'ball' &&
-            (typeof commitTs !== 'number' || !Number.isFinite(commitTs))
+            ev.type === "ball" &&
+            (typeof commitTs !== "number" || !Number.isFinite(commitTs))
           ) {
             throw new Error(`Ball event ${ev.eventId} is missing commitTs`);
           }
           const payload = JSON.stringify(ev.payload);
-          if (ev.type === 'ball') {
-            await this.redis.set(
-              `ball:${ev.matchId}:seq:${ev.seq}`,
-              payload,
-            );
+          if (ev.type === "ball") {
+            await this.redis.set(`ball:${ev.matchId}:seq:${ev.seq}`, payload);
             await this.redis.eval(
               "local v=redis.call('GET',KEYS[1]); if (not v) or tonumber(ARGV[1])>tonumber(v) then return redis.call('SET',KEYS[1],ARGV[1]); end; return v",
               1,
@@ -86,8 +83,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
               String(ev.seq),
             );
             await this.redis.publish(channel, payload);
-            await this.queues.enqueueCommentary(ev.matchId, ev.seq);
-          } else if (ev.type === 'innings_summary_requested') {
+          } else if (ev.type === "innings_summary_requested") {
             const summary = ev.payload as {
               cycle: number;
               innings: number;
@@ -100,12 +96,22 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
           } else {
             await this.redis.publish(channel, payload);
           }
-          ev.status = 'published';
+          ev.status = "published";
           ev.publishedAt = new Date();
           await ev.save();
+          if (ev.type === "ball") {
+            const data = ev.payload as { matchId: string; seq: number };
+            void this.queues
+              .enqueueCommentary(data.matchId, data.seq)
+              .catch((error: unknown) => {
+                this.logger.warn(
+                  `Commentary enqueue failed: ${error instanceof Error ? error.name : "unknown error"}`,
+                );
+              });
+          }
         } catch (err) {
           this.logger.warn(
-            `Outbox publish failed for event type ${ev.type}: ${err instanceof Error ? err.name : 'unknown error'}`,
+            `Outbox publish failed for event type ${ev.type}: ${err instanceof Error ? err.name : "unknown error"}`,
           );
           // Leave status pending for retry.
           break;
@@ -113,7 +119,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       }
     } catch (error) {
       this.logger.error(
-        `Outbox polling failed: ${error instanceof Error ? error.name : 'unknown error'}`,
+        `Outbox polling failed: ${error instanceof Error ? error.name : "unknown error"}`,
       );
     }
   }

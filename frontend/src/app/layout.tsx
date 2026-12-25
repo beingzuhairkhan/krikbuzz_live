@@ -15,16 +15,26 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  manifest: "/manifest.webmanifest",
   title: {
     default: "Krikbuzz Live — Every ball. Every moment.",
     template: "%s · Krikbuzz Live",
   },
-  description: "Live cricket scores, ball-by-ball commentary and a matchday fan stand.",
+  description:
+    "Live cricket scores, ball-by-ball commentary and a matchday fan stand.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
-    <html lang="en" data-scroll-behavior="smooth" className={`${geistSans.variable} ${geistMono.variable} h-full`}>
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${geistSans.variable} ${geistMono.variable} h-full`}
+    >
       <body>
         <Providers>
           <SiteHeader />

@@ -16,7 +16,6 @@ import {
   badRequest,
   unauthorized,
   unprocessable,
-  unavailable,
 } from "../common/errors/api.errors";
 import { moderationRejections } from "../observability/metrics";
 import { JwtPayload } from "../auth/jwt-payload.interface";
@@ -51,6 +50,8 @@ export class ChatService {
     const text = this.normalizeText(rawText);
     if (text.length === 0) throw badRequest("Message cannot be blank");
 
+    // Count every attempt before idempotency lookup or moderation.
+    await this.rateLimit.consumeChat(user.sub, matchId);
     const request = { matchId, text };
     const cached = await this.idempotency.lookup<Record<string, unknown>>(
       user.sub,
@@ -60,15 +61,9 @@ export class ChatService {
     );
     if (cached) return cached;
 
-    // Distributed rate limit (Redis atomic INCR+EXPIRE).
-    await this.rateLimit.consumeChat(user.sub, matchId);
-
-    // AI moderation before persistence / publication. Fails closed.
+    // Provider outages fall back to deterministic local moderation.
     const verdict = await this.moderation.moderate(text);
-    if (verdict === null) {
-      throw unavailable("Moderation unavailable; try again shortly");
-    }
-    if (!verdict.allowed) {
+    if (verdict && !verdict.allowed) {
       moderationRejections.inc();
       throw unprocessable("Message rejected by moderation");
     }

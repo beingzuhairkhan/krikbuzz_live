@@ -1,46 +1,56 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { AiProvider, AiCompletionRequest, AiCompletionResult } from './provider.interface';
+import { Injectable, Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import {
+  AiProvider,
+  AiCompletionRequest,
+  AiCompletionResult,
+} from "./provider.interface";
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 @Injectable()
 export class GroqProvider implements AiProvider {
-  readonly name = 'groq' as const;
+  readonly name = "groq" as const;
   private readonly logger = new Logger(GroqProvider.name);
 
   constructor(private readonly config: ConfigService) {}
 
   isConfigured(): boolean {
-    return Boolean(this.config.get<string>('GROQ_API_KEY'));
+    return Boolean(
+      this.config.get<string>("GROQ_API_KEY") || process.env.GROQ_API_KEY,
+    );
   }
 
   async complete(req: AiCompletionRequest): Promise<AiCompletionResult> {
-    const apiKey = this.config.get<string>('GROQ_API_KEY') as string;
-    const model = this.config.get<string>('GROQ_MODEL') as string;
+    const apiKey =
+      this.config.get<string>("GROQ_API_KEY") || process.env.GROQ_API_KEY || "";
+    const model =
+      this.config.get<string>("GROQ_MODEL") ||
+      process.env.GROQ_MODEL ||
+      "llama-3.1-8b-instant";
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), req.timeoutMs);
     try {
       const res = await fetch(GROQ_URL, {
-        method: 'POST',
+        method: "POST",
         signal: controller.signal,
         headers: {
-          'content-type': 'application/json',
+          "content-type": "application/json",
           authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
           model,
           messages: [
-            { role: 'system', content: req.system },
-            { role: 'user', content: req.user },
+            { role: "system", content: req.system },
+            { role: "user", content: req.user },
           ],
           temperature: 0.4,
           max_tokens: req.maxTokens,
-          ...(req.json ? { response_format: { type: 'json_object' } } : {}),
+          ...(req.json ? { response_format: { type: "json_object" } } : {}),
         }),
       });
       if (!res.ok) {
-        const retryAfter = res.headers.get('retry-after');
+        const retryAfter = res.headers.get("retry-after");
         const err = new Error(`groq http ${res.status}`) as Error & {
           status?: number;
           retryAfter?: number;
@@ -53,8 +63,8 @@ export class GroqProvider implements AiProvider {
         choices?: { message?: { content?: string } }[];
       };
       const text = body.choices?.[0]?.message?.content;
-      if (typeof text !== 'string' || text.length === 0) {
-        throw new Error('groq returned empty/invalid content');
+      if (typeof text !== "string" || text.length === 0) {
+        throw new Error("groq returned empty/invalid content");
       }
       return { text, provider: this.name };
     } finally {

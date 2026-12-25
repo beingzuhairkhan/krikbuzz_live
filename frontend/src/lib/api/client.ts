@@ -11,7 +11,10 @@ import type {
 } from "@/types/api";
 import { useAuthStore } from "@/stores/auth.store";
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000")
+const API_BASE = (
+  process.env.NEXT_PUBLIC_API_URL ??
+  (process.env.NODE_ENV === "production" ? "" : "http://localhost:3000")
+)
   .trim()
   .replace(/\/+$/, "");
 const REQUEST_TIMEOUT_MS = 12_000;
@@ -36,7 +39,13 @@ interface RequestOptions extends RequestInit {
 
 async function request<T>(
   path: string,
-  { token, timeoutMs = REQUEST_TIMEOUT_MS, signal, headers, ...init }: RequestOptions = {},
+  {
+    token,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+    signal,
+    headers,
+    ...init
+  }: RequestOptions = {},
 ): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -57,7 +66,8 @@ async function request<T>(
       },
     });
 
-    const body = response.status === 204 ? null : await response.json().catch(() => null);
+    const body =
+      response.status === 204 ? null : await response.json().catch(() => null);
     if (!response.ok) {
       if (token && response.status === 401) useAuthStore.getState().logout();
       const errorBody = body as {
@@ -67,7 +77,7 @@ async function request<T>(
       } | null;
       const message = Array.isArray(errorBody?.message)
         ? errorBody.message.join(", ")
-        : errorBody?.message ?? `Request failed (${response.status})`;
+        : (errorBody?.message ?? `Request failed (${response.status})`);
       throw new ApiError(
         message,
         response.status,
@@ -80,10 +90,15 @@ async function request<T>(
   } catch (error) {
     if (error instanceof ApiError) throw error;
     if (controller.signal.aborted) {
-      throw new ApiError("Request timed out. Check your connection and retry.", 0);
+      throw new ApiError(
+        "Request timed out. Check your connection and retry.",
+        0,
+      );
     }
     throw new ApiError(
-      error instanceof Error ? error.message : "Unable to reach the match service.",
+      error instanceof Error
+        ? error.message
+        : "Unable to reach the match service.",
       0,
     );
   } finally {
@@ -107,16 +122,24 @@ export const api = {
     return result.balls;
   },
   scorecard: (id: string, signal?: AbortSignal) =>
-    request<ScorecardResponse>(`/api/matches/${encode(id)}/scorecard`, { signal }),
+    request<ScorecardResponse>(`/api/matches/${encode(id)}/scorecard`, {
+      signal,
+    }),
   commentary: (id: string, signal?: AbortSignal) =>
     request<Commentary[]>(`/api/matches/${encode(id)}/commentary`, { signal }),
   inningsSummary: (id: string, signal?: AbortSignal) =>
-    request<InningsSummary[]>(`/api/matches/${encode(id)}/innings-summary`, { signal }),
+    request<InningsSummary[]>(`/api/matches/${encode(id)}/innings-summary`, {
+      signal,
+    }),
   leaderboard: (id: string, signal?: AbortSignal) =>
-    request<LeaderboardEntry[]>(`/api/matches/${encode(id)}/leaderboard`, { signal }),
+    request<LeaderboardEntry[]>(`/api/matches/${encode(id)}/leaderboard`, {
+      signal,
+    }),
   chatHistory: (id: string, before?: string, signal?: AbortSignal) => {
     const query = before ? `?before=${encode(before)}` : "";
-    return request<ChatPage>(`/api/matches/${encode(id)}/chat${query}`, { signal });
+    return request<ChatPage>(`/api/matches/${encode(id)}/chat${query}`, {
+      signal,
+    });
   },
   signup: (input: { name: string; email: string; password: string }) =>
     request<AuthResponse>("/api/auth/signup", {
@@ -139,15 +162,19 @@ export const api = {
     input: { innings: number; over: number; bucket: "0-5" | "6-10" | "11+" },
     idempotencyKey: string,
   ) =>
-    request<{ id: string; matchId: string; cycle: number; innings: number; over: number; bucket: string }>(
-      `/api/matches/${encode(id)}/predictions`,
-      {
-        method: "POST",
-        token,
-        headers: { "Idempotency-Key": idempotencyKey },
-        body: JSON.stringify(input),
-      },
-    ),
+    request<{
+      id: string;
+      matchId: string;
+      cycle: number;
+      innings: number;
+      over: number;
+      bucket: string;
+    }>(`/api/matches/${encode(id)}/predictions`, {
+      method: "POST",
+      token,
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+    }),
   myPredictions: (id: string, token: string, signal?: AbortSignal) =>
     request<Array<Record<string, unknown>>>(
       `/api/matches/${encode(id)}/predictions/me`,

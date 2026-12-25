@@ -1,21 +1,33 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { AiProvider, AiCompletionRequest, AiCompletionResult } from './provider.interface';
+import { Injectable, Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import {
+  AiProvider,
+  AiCompletionRequest,
+  AiCompletionResult,
+} from "./provider.interface";
 
 @Injectable()
 export class GeminiProvider implements AiProvider {
-  readonly name = 'gemini' as const;
+  readonly name = "gemini" as const;
   private readonly logger = new Logger(GeminiProvider.name);
 
   constructor(private readonly config: ConfigService) {}
 
   isConfigured(): boolean {
-    return Boolean(this.config.get<string>('GEMINI_API_KEY'));
+    return Boolean(
+      this.config.get<string>("GEMINI_API_KEY") || process.env.GEMINI_API_KEY,
+    );
   }
 
   async complete(req: AiCompletionRequest): Promise<AiCompletionResult> {
-    const apiKey = this.config.get<string>('GEMINI_API_KEY') as string;
-    const model = this.config.get<string>('GEMINI_MODEL') as string;
+    const apiKey =
+      this.config.get<string>("GEMINI_API_KEY") ||
+      process.env.GEMINI_API_KEY ||
+      "";
+    const model =
+      this.config.get<string>("GEMINI_MODEL") ||
+      process.env.GEMINI_MODEL ||
+      "gemini-3.5-flash-lite";
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model,
     )}:generateContent`;
@@ -23,24 +35,24 @@ export class GeminiProvider implements AiProvider {
     const timer = setTimeout(() => controller.abort(), req.timeoutMs);
     try {
       const res = await fetch(url, {
-        method: 'POST',
+        method: "POST",
         signal: controller.signal,
         headers: {
-          'content-type': 'application/json',
-          'x-goog-api-key': apiKey,
+          "content-type": "application/json",
+          "x-goog-api-key": apiKey,
         },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: req.system }] },
-          contents: [{ role: 'user', parts: [{ text: req.user }] }],
+          contents: [{ role: "user", parts: [{ text: req.user }] }],
           generationConfig: {
             temperature: 0.4,
             maxOutputTokens: req.maxTokens,
-            ...(req.json ? { responseMimeType: 'application/json' } : {}),
+            ...(req.json ? { responseMimeType: "application/json" } : {}),
           },
         }),
       });
       if (!res.ok) {
-        const retryAfter = res.headers.get('retry-after');
+        const retryAfter = res.headers.get("retry-after");
         const err = new Error(`gemini http ${res.status}`) as Error & {
           status?: number;
           retryAfter?: number;
@@ -53,10 +65,10 @@ export class GeminiProvider implements AiProvider {
         candidates?: { content?: { parts?: { text?: string }[] } }[];
       };
       const text = body.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text ?? '')
-        .join('');
-      if (typeof text !== 'string' || text.length === 0) {
-        throw new Error('gemini returned empty/invalid content');
+        ?.map((p) => p.text ?? "")
+        .join("");
+      if (typeof text !== "string" || text.length === 0) {
+        throw new Error("gemini returned empty/invalid content");
       }
       return { text, provider: this.name };
     } finally {
