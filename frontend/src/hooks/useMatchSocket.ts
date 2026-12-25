@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, getWebSocketUrl } from "@/lib/api/client";
+import { ApiError, api, getWebSocketUrl } from "@/lib/api/client";
 import { useMatchStore } from "@/stores/match.store";
 import type {
   ChatMessage,
@@ -282,12 +282,25 @@ export function useMatchSocket(matchId: string): void {
     ])
       .then(([match, deliveries]) => {
         if (disposed) return;
-        useMatchStore.getState().setMatch(match);
-        useMatchStore.getState().seedDeliveries(deliveries);
+        const current = useMatchStore.getState();
+        current.setLoadError(null);
+        current.setMatch(match);
+        current.seedDeliveries(deliveries);
         connect(useMatchStore.getState().cursor);
       })
-      .catch(() => {
-        if (!disposed) useMatchStore.getState().setConnection("offline");
+      .catch((error: unknown) => {
+        if (disposed) return;
+        const loadError =
+          error instanceof ApiError
+            ? { status: error.status, message: error.message }
+            : {
+                status: 0,
+                message:
+                  error instanceof Error ? error.message : "Unable to load this match.",
+              };
+        const current = useMatchStore.getState();
+        current.setLoadError(loadError);
+        current.setConnection("offline");
       });
 
     return () => {

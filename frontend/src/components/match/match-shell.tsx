@@ -27,27 +27,42 @@ export function MatchShell({ matchId, children }: { matchId: string; children: R
   useMatchSocket(matchId);
   const pathname = usePathname();
   const match = useMatchStore((state) => state.match);
+  const loadError = useMatchStore((state) => state.loadError);
   const query = useQuery({
     queryKey: ["match", matchId],
     queryFn: () => api.match(matchId),
   });
   const snapshot = match?.publicId === matchId ? match : query.data;
 
-  if (!snapshot && query.isPending) {
-    return <main className="match-page"><div className="breadcrumb"><Link href="/matches"><ArrowLeft size={14} /> Matches</Link><ChevronRight size={13} /> {matchId}</div><MatchSkeleton /></main>;
-  }
-  if (!snapshot || snapshot.publicId !== matchId) {
+  if (
+    (!snapshot || snapshot.publicId !== matchId) &&
+    (query.isError || loadError || !query.isPending)
+  ) {
     return (
       <main className="match-page">
         <div className="breadcrumb"><Link href="/matches"><ArrowLeft size={14} /> Matches</Link><ChevronRight size={13} /> {matchId}</div>
         <ErrorState
-          title={query.error instanceof Error && "status" in query.error && query.error.status === 404 ? "Match not found" : "Match unavailable"}
-          message={query.error instanceof Error ? query.error.message : "The backend did not return this match."}
+          title={
+            (query.error instanceof Error &&
+              "status" in query.error &&
+              query.error.status === 404) ||
+            loadError?.status === 404
+              ? "Match not found"
+              : "Match unavailable"
+          }
+          message={
+            query.error instanceof Error
+              ? query.error.message
+              : loadError?.message ?? "The backend did not return this match."
+          }
           onRetry={() => void query.refetch()}
         />
         <Link className="text-link" href="/">Return home</Link>
       </main>
     );
+  }
+  if (!snapshot || snapshot.publicId !== matchId) {
+    return <main className="match-page"><div className="breadcrumb"><Link href="/matches"><ArrowLeft size={14} /> Matches</Link><ChevronRight size={13} /> {matchId}</div><MatchSkeleton /></main>;
   }
 
   return (

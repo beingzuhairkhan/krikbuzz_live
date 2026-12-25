@@ -12,9 +12,15 @@ import type {
 
 export type OrderedBallResult = "applied" | "buffered" | "duplicate" | "invalid";
 
+export interface MatchLoadError {
+  status: number;
+  message: string;
+}
+
 interface MatchState {
   matchId: string | null;
   match: MatchSnapshot | null;
+  loadError: MatchLoadError | null;
   deliveries: Delivery[];
   cursor: number;
   buffered: Map<number, Delivery>;
@@ -23,6 +29,7 @@ interface MatchState {
   chat: ChatMessage[];
   leaderboard: LeaderboardEntry[];
   setMatch: (match: MatchSnapshot) => void;
+  setLoadError: (error: MatchLoadError | null) => void;
   reset: (matchId: string) => void;
   seedDeliveries: (deliveries: Delivery[]) => void;
   receiveDelivery: (delivery: Delivery) => OrderedBallResult;
@@ -87,6 +94,7 @@ function chatKey(message: ChatMessage): string {
 export const useMatchStore = create<MatchState>((set, get) => ({
   matchId: null,
   match: null,
+  loadError: null,
   deliveries: [],
   cursor: 0,
   buffered: new Map(),
@@ -95,10 +103,12 @@ export const useMatchStore = create<MatchState>((set, get) => ({
   chat: [],
   leaderboard: [],
   setMatch: (match) => set({ match }),
+  setLoadError: (loadError) => set({ loadError }),
   reset: (matchId) =>
     set({
       matchId,
       match: null,
+      loadError: null,
       deliveries: [],
       cursor: 0,
       buffered: new Map(),
