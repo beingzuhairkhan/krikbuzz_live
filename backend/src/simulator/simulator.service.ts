@@ -509,12 +509,21 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     const overState = await this.overStates
       .findOneAndUpdate(
         overKey,
-        {
-          $inc: { totalRuns: result.delivery.totalRuns },
-          $set: { status: "locked" },
-          $setOnInsert: overKey,
-        },
-        { upsert: true, new: true, session, setDefaultsOnInsert: true },
+        [
+          {
+            $set: {
+              ...overKey,
+              totalRuns: {
+                $add: [
+                  { $ifNull: ["$totalRuns", 0] },
+                  result.delivery.totalRuns,
+                ],
+              },
+              status: "locked",
+            },
+          },
+        ],
+        { upsert: true, new: true, session },
       )
       .lean()
       .exec();
