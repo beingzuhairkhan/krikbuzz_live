@@ -4,11 +4,11 @@ import {
   OnModuleDestroy,
   OnModuleInit,
   NotFoundException,
-} from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { ConfigService } from '@nestjs/config';
-import { Model, ClientSession } from 'mongoose';
-import { randomUUID } from 'crypto';
+} from "@nestjs/common";
+import { InjectModel } from "@nestjs/mongoose";
+import { ConfigService } from "@nestjs/config";
+import { Model, ClientSession } from "mongoose";
+import { randomUUID } from "crypto";
 import {
   Match,
   MatchDocument,
@@ -20,7 +20,9 @@ import {
   OutboxEventDocument,
   SimulatorLease,
   SimulatorLeaseDocument,
-} from '../database/schemas';
+  Commentary,
+  CommentaryDocument,
+} from "../database/schemas";
 import {
   applyDelivery,
   emptyScoreState,
@@ -30,14 +32,16 @@ import {
   ScoreState,
   DismissalKind,
   ExtraKind,
-} from '../scoring/scoring.engine';
-import { simulatorHeartbeat } from '../observability/metrics';
-import { PredictionsService } from '../predictions/predictions.service';
+} from "../scoring/scoring.engine";
+import { simulatorHeartbeat } from "../observability/metrics";
+import { PredictionsService } from "../predictions/predictions.service";
+import { OutboxService } from "../outbox/outbox.service";
+import { fallbackCommentaryText } from "../ai/commentary.util";
 
 const OVER_LIMIT = 20; // per innings in a cycle
-const DEMO_PUBLIC_ID = 'demo';
+const DEMO_PUBLIC_ID = "demo";
 
-interface DeterministicRoll {
+export interface DeterministicRoll {
   runsOffBat: number;
   extra: ExtraKind | null;
   extraRuns: number;
@@ -49,31 +53,111 @@ class SimulatorLeaseConflict extends Error {}
 
 /** Deterministic pseudo-random generator for tests and reproducibility. */
 export function seededRandom(seed: number): () => number {
-  let s = seed % 2147483647;
-  if (s <= 0) s += 2147483646;
+  let state = seed | 0;
   return () => {
-    s = (s * 16807) % 2147483647;
-    return (s - 1) / 2147483646;
+    state = (state + 0x6d2b79f5) | 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-function rollDelivery(
+export function rollDelivery(
   rng: () => number,
   striker: string,
 ): DeterministicRoll {
   const r = rng();
   // Weighted outcome table.
-  if (r < 0.30) return { runsOffBat: 0, extra: null, extraRuns: 0, legal: true, wicket: null };
-  if (r < 0.55) return { runsOffBat: 1, extra: null, extraRuns: 0, legal: true, wicket: null };
-  if (r < 0.65) return { runsOffBat: 2, extra: null, extraRuns: 0, legal: true, wicket: null };
-  if (r < 0.72) return { runsOffBat: 3, extra: null, extraRuns: 0, legal: true, wicket: null };
-  if (r < 0.84) return { runsOffBat: 4, extra: null, extraRuns: 0, legal: true, wicket: null };
-  if (r < 0.90) return { runsOffBat: 6, extra: null, extraRuns: 0, legal: true, wicket: null };
-  if (r < 0.94) return { runsOffBat: 0, extra: 'wide' as ExtraKind, extraRuns: 1, legal: false, wicket: null };
-  if (r < 0.97) return { runsOffBat: 0, extra: 'noball' as ExtraKind, extraRuns: 1, legal: false, wicket: null };
-  if (r < 0.985) return { runsOffBat: 0, extra: 'bye' as ExtraKind, extraRuns: 1, legal: true, wicket: null };
+  if (r < 0.32)
+    return {
+      runsOffBat: 0,
+      extra: null,
+      extraRuns: 0,
+      legal: true,
+      wicket: null,
+    };
+  if (r < 0.61)
+    return {
+      runsOffBat: 1,
+      extra: null,
+      extraRuns: 0,
+      legal: true,
+      wicket: null,
+    };
+  if (r < 0.7)
+    return {
+      runsOffBat: 2,
+      extra: null,
+      extraRuns: 0,
+      legal: true,
+      wicket: null,
+    };
+  if (r < 0.71)
+    return {
+      runsOffBat: 3,
+      extra: null,
+      extraRuns: 0,
+      legal: true,
+      wicket: null,
+    };
+  if (r < 0.82)
+    return {
+      runsOffBat: 4,
+      extra: null,
+      extraRuns: 0,
+      legal: true,
+      wicket: null,
+    };
+  if (r < 0.88)
+    return {
+      runsOffBat: 6,
+      extra: null,
+      extraRuns: 0,
+      legal: true,
+      wicket: null,
+    };
+  if (r < 0.91)
+    return {
+      runsOffBat: 0,
+      extra: "wide",
+      extraRuns: 1,
+      legal: false,
+      wicket: null,
+    };
+  if (r < 0.93)
+    return {
+      runsOffBat: 0,
+      extra: "noball",
+      extraRuns: 1,
+      legal: false,
+      wicket: null,
+    };
+  if (r < 0.94)
+    return {
+      runsOffBat: 0,
+      extra: "bye",
+      extraRuns: 1,
+      legal: true,
+      wicket: null,
+    };
+  if (r < 0.95)
+    return {
+      runsOffBat: 0,
+      extra: "legbye",
+      extraRuns: 1,
+      legal: true,
+      wicket: null,
+    };
   // wicket
-  const kinds: DismissalKind[] = ['bowled', 'caught', 'lbw', 'runout', 'stumped', 'hitwicket'];
+  const kinds: DismissalKind[] = [
+    "bowled",
+    "caught",
+    "lbw",
+    "runout",
+    "stumped",
+    "hitwicket",
+  ];
   const kind = kinds[Math.floor(rng() * kinds.length)];
   return {
     runsOffBat: 0,
@@ -96,23 +180,29 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     @InjectModel(Match.name) private readonly matches: Model<MatchDocument>,
-    @InjectModel(Delivery.name) private readonly deliveries: Model<DeliveryDocument>,
-    @InjectModel(OverState.name) private readonly overStates: Model<OverStateDocument>,
-    @InjectModel(OutboxEvent.name) private readonly outbox: Model<OutboxEventDocument>,
+    @InjectModel(Delivery.name)
+    private readonly deliveries: Model<DeliveryDocument>,
+    @InjectModel(OverState.name)
+    private readonly overStates: Model<OverStateDocument>,
+    @InjectModel(OutboxEvent.name)
+    private readonly outbox: Model<OutboxEventDocument>,
+    @InjectModel(Commentary.name)
+    private readonly commentary: Model<CommentaryDocument>,
     @InjectModel(SimulatorLease.name)
     private readonly leases: Model<SimulatorLeaseDocument>,
     private readonly config: ConfigService,
     private readonly predictions: PredictionsService,
+    private readonly outboxPublisher: OutboxService,
   ) {
-    this.seed = this.config.get<number>('SIMULATOR_SEED') as number;
+    this.seed = this.config.get<number>("SIMULATOR_SEED") as number;
   }
 
   onModuleInit(): void {
-    if (!this.config.get<boolean>('SIMULATOR_ENABLED')) {
-      this.logger.log('Simulator disabled by configuration');
+    if (!this.config.get<boolean>("SIMULATOR_ENABLED")) {
+      this.logger.log("Simulator disabled by configuration");
       return;
     }
-    const interval = this.config.get<number>('SIMULATOR_INTERVAL_MS') as number;
+    const interval = this.config.get<number>("SIMULATOR_INTERVAL_MS") as number;
     // Delay first tick so Mongo/Redis connections settle and leases can be acquired.
     this.startTimer = setTimeout(() => this.startTicking(interval), 2000);
     this.startTimer.unref();
@@ -126,16 +216,19 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
   }
 
   private startTicking(interval: number): void {
-    this.tickTimer = setInterval(() => void this.safeTick(), interval);
+    this.tickTimer = setInterval(
+      () => void this.safeTick(),
+      Math.min(interval, 1000),
+    );
     this.tickTimer.unref();
-    this.logger.log('Simulator tick interval started');
+    this.logger.log("Simulator tick interval started");
   }
 
   private async safeTick(): Promise<void> {
     if (this.shuttingDown || this.activeTick) return;
     this.activeTick = this.tick().catch((err: unknown) => {
       this.logger.warn(
-        `Simulator tick failed: ${err instanceof Error ? err.name : 'unknown error'}`,
+        `Simulator tick failed: ${err instanceof Error ? err.name : "unknown error"}`,
       );
     });
     try {
@@ -147,9 +240,11 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
 
   async tick(): Promise<void> {
     if (this.shuttingDown) return;
-    const match = await this.matches.findOne({ publicId: DEMO_PUBLIC_ID }).exec();
+    const match = await this.matches
+      .findOne({ publicId: DEMO_PUBLIC_ID })
+      .exec();
     if (!match) return; // seed hasn't run
-    if (match.status === 'completed') {
+    if (match.status === "completed") {
       await this.startNewCycle(match);
       return;
     }
@@ -166,7 +261,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             {
               publicId: match.publicId,
               cycle: match.cycle,
-              status: 'completed',
+              status: "completed",
             },
             {
               $inc: { cycle: 1, version: 1 },
@@ -180,7 +275,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
                 currentBatters: null,
                 currentBowler: null,
                 scoreSnapshot: null,
-                status: 'live',
+                status: "live",
               },
             },
             { session },
@@ -193,10 +288,10 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             {
               eventId: `cycle:${match.publicId}:${match.cycle + 1}`,
               matchId: match.publicId,
-              type: 'match_cycle',
+              type: "match_cycle",
               seq: match.lastSeq,
               payload: {
-                type: 'match_cycle',
+                type: "match_cycle",
                 matchId: match.publicId,
                 cycle: match.cycle + 1,
               },
@@ -205,7 +300,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
           { session },
         );
       });
-      if (rolled) this.logger.log('Match cycle rollover completed');
+      if (rolled) this.logger.log("Match cycle rollover completed");
     } finally {
       await session.endSession();
     }
@@ -221,42 +316,17 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       const result = await session.withTransaction(
         async () => this.tickInTransaction(publicId, session, manual),
         {
-          readConcern: { level: 'snapshot' },
-          writeConcern: { w: 'majority' },
+          readConcern: { level: "snapshot" },
+          writeConcern: { w: "majority" },
         },
       );
-      if (!('seq' in result)) return result;
+      if (!("seq" in result)) return result;
 
-      const commitTs = Date.now();
-      await session.withTransaction(
-        async () => {
-          const deliveryUpdate = await this.deliveries
-            .updateOne(
-              { matchId: publicId, seq: result.seq },
-              { $set: { commitTs } },
-              { session },
-            )
-            .exec();
-          const outboxUpdate = await this.outbox
-            .updateOne(
-              { eventId: `ball:${publicId}:${result.seq}`, type: 'ball' },
-              { $set: { 'payload.commitTs': commitTs } },
-              { session },
-            )
-            .exec();
-          if (deliveryUpdate.matchedCount !== 1 || outboxUpdate.matchedCount !== 1) {
-            throw new Error(`Could not stamp committed ball ${publicId}#${result.seq}`);
-          }
-        },
-        {
-          readConcern: { level: 'snapshot' },
-          writeConcern: { w: 'majority' },
-        },
-      );
-      return { ...result, commitTs };
+      await this.outboxPublisher.publishPending();
+      return result;
     } catch (error) {
       if (error instanceof SimulatorLeaseConflict) {
-        return { skipped: 'lease-not-held' };
+        return { skipped: "lease-not-held" };
       }
       throw error;
     } finally {
@@ -268,18 +338,21 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     publicId: string,
     session: ClientSession,
     manual: boolean,
-  ): Promise<{ seq: number; delivery: DeliveryDocument } | { skipped: string }> {
+  ): Promise<
+    | { seq: number; delivery: DeliveryDocument; commitTs: number }
+    | { skipped: string }
+  > {
     // Distributed lease with fencing.
     const fenceToken = manual
       ? null
       : await this.acquireLease(publicId, this.instanceId, session);
-    if (!manual && !fenceToken) return { skipped: 'lease-not-held' };
+    if (!manual && !fenceToken) return { skipped: "lease-not-held" };
 
     const match = await this.matches
       .findOne({ publicId })
       .session(session)
       .exec();
-    if (!match) throw new NotFoundException('Match not found');
+    if (!match) throw new NotFoundException("Match not found");
 
     // Conditional update on version (optimistic lock).
     const expectedVersion = match.version;
@@ -291,7 +364,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       )
       .exec();
     if (claimed.modifiedCount === 0) {
-      return { skipped: 'version-conflict' };
+      return { skipped: "version-conflict" };
     }
 
     const newSeq = match.lastSeq + 1;
@@ -305,7 +378,9 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       const nonStriker = battingRoster[1]?.id;
       const bowler = bowlingRoster[0]?.id;
       if (!striker || !nonStriker || !bowler) {
-        throw new Error(`Demo match requires rosters for innings ${match.innings}`);
+        throw new Error(
+          `Demo match requires rosters for innings ${match.innings}`,
+        );
       }
       scoreState = emptyScoreState(striker, nonStriker, match.over + 1);
       match.currentBowler = bowler;
@@ -315,10 +390,13 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     const bowlingRoster = match.innings === 1 ? match.rosterB : match.rosterA;
     const bowler = match.currentBowler ?? bowlingRoster[0]?.id;
     if (!bowler || !striker) {
-      throw new Error(`Demo match has no active batter or bowler for innings ${match.innings}`);
+      throw new Error(
+        `Demo match has no active batter or bowler for innings ${match.innings}`,
+      );
     }
     const rng = seededRandom(this.seed + match.lastSeq);
     const roll = rollDelivery(rng, striker);
+    const commitTs = Date.now();
 
     const result = applyDelivery(scoreState, roll, striker, bowler);
     const nextState = result.nextState;
@@ -336,8 +414,10 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       .lean()
       .exec();
     const totalOverRuns =
-      previousOverDeliveries.reduce((sum, delivery) => sum + delivery.totalRuns, 0) +
-      result.delivery.totalRuns;
+      previousOverDeliveries.reduce(
+        (sum, delivery) => sum + delivery.totalRuns,
+        0,
+      ) + result.delivery.totalRuns;
 
     // Innings end?
     const inningsEnded = isInningsComplete(nextState, OVER_LIMIT);
@@ -345,7 +425,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     // Substitute wicket placeholder from roster.
     this.substituteBatter(nextState, match);
 
-    const ballInOver = match.legalBalls % 6 + 1;
+    const ballInOver = (match.legalBalls % 6) + 1;
 
     const deliveryDoc = await this.deliveries.create(
       [
@@ -360,10 +440,10 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
           bowlerId: bowler,
           runsOffBat: roll.runsOffBat,
           extras: {
-            wide: roll.extra === 'wide' ? 1 : 0,
-            noball: roll.extra === 'noball' ? 1 : 0,
-            bye: roll.extra === 'bye' ? roll.extraRuns : 0,
-            legbye: 0,
+            wide: roll.extra === "wide" ? 1 : 0,
+            noball: roll.extra === "noball" ? 1 : 0,
+            bye: roll.extra === "bye" ? roll.extraRuns : 0,
+            legbye: roll.extra === "legbye" ? roll.extraRuns : 0,
           },
           totalRuns: result.delivery.totalRuns,
           legal: roll.legal,
@@ -379,38 +459,61 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             runsOffBat: roll.runsOffBat,
             extraRuns: roll.extraRuns,
           },
+          commitTs,
         },
       ],
       { session },
     );
 
     // Update match snapshot atomically with the delivery write.
-    const matchUpdate: Record<string, unknown> = inningsEnded && match.innings < 2
-      ? {
-          lastSeq: newSeq,
-          innings: match.innings + 1,
-          over: 0,
-          runs: 0,
-          wickets: 0,
-          legalBalls: 0,
-          extras: { wide: 0, noball: 0, bye: 0, legbye: 0 },
-          currentBatters: null,
-          currentBowler: null,
-          scoreSnapshot: null,
-          status: 'live',
-        }
-      : {
-          lastSeq: newSeq,
-          runs: nextState.runs,
-          wickets: nextState.wickets,
-          legalBalls: nextState.legalBalls,
-          extras: nextState.extras,
-          over: overCompleted ? scoreState.currentOver : match.over,
-          currentBatters: { striker: nextState.striker, nonStriker: nextState.nonStriker },
-          currentBowler: bowler,
-          scoreSnapshot: nextState,
-          status: inningsEnded ? 'completed' : match.status,
-        };
+    const cycleEnded = inningsEnded && match.innings >= 2;
+    let matchUpdate: Record<string, unknown>;
+    if (inningsEnded && match.innings < 2) {
+      matchUpdate = {
+        lastSeq: newSeq,
+        innings: match.innings + 1,
+        over: 0,
+        runs: 0,
+        wickets: 0,
+        legalBalls: 0,
+        extras: { wide: 0, noball: 0, bye: 0, legbye: 0 },
+        currentBatters: null,
+        currentBowler: null,
+        scoreSnapshot: null,
+        status: "live",
+      };
+    } else if (cycleEnded) {
+      matchUpdate = {
+        lastSeq: newSeq,
+        cycle: match.cycle + 1,
+        innings: 1,
+        over: 0,
+        runs: 0,
+        wickets: 0,
+        legalBalls: 0,
+        extras: { wide: 0, noball: 0, bye: 0, legbye: 0 },
+        currentBatters: null,
+        currentBowler: null,
+        scoreSnapshot: null,
+        status: "live",
+      };
+    } else {
+      matchUpdate = {
+        lastSeq: newSeq,
+        runs: nextState.runs,
+        wickets: nextState.wickets,
+        legalBalls: nextState.legalBalls,
+        extras: nextState.extras,
+        over: overCompleted ? scoreState.currentOver : match.over,
+        currentBatters: {
+          striker: nextState.striker,
+          nonStriker: nextState.nonStriker,
+        },
+        currentBowler: bowler,
+        scoreSnapshot: nextState,
+        status: inningsEnded ? "completed" : match.status,
+      };
+    }
     const matchWrite = await this.matches
       .updateOne(
         { publicId, version: expectedVersion + 1 },
@@ -423,21 +526,41 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       )
       .exec();
     if (matchWrite.modifiedCount !== 1) {
-      throw new Error('Match version changed while committing delivery');
+      throw new Error("Match version changed while committing delivery");
     }
 
     // Persist outbox event for the ball.
+    const commentaryText = fallbackCommentaryText({
+      runsOffBat: roll.runsOffBat,
+      extras: deliveryDoc[0].extras,
+      totalRuns: result.delivery.totalRuns,
+      legal: roll.legal,
+      wicket: roll.wicket,
+    });
+    await this.commentary.create(
+      [
+        {
+          matchId: publicId,
+          seq: newSeq,
+          cycle: match.cycle,
+          text: commentaryText,
+          source: "fallback",
+        },
+      ],
+      { session },
+    );
     await this.outbox.create(
       [
         {
           eventId: `ball:${publicId}:${newSeq}`,
           matchId: publicId,
-          type: 'ball',
+          type: "ball",
           seq: newSeq,
           payload: {
-            type: 'ball',
+            type: "ball",
             matchId: publicId,
             seq: newSeq,
+            commitTs,
             cycle: match.cycle,
             innings: match.innings,
             over: scoreState.currentOver,
@@ -456,6 +579,35 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             score: deliveryDoc[0].scoreAfterDelivery,
           },
         },
+        {
+          eventId: `commentary:${publicId}:${newSeq}:fallback`,
+          matchId: publicId,
+          type: "commentary",
+          seq: newSeq,
+          payload: {
+            type: "commentary",
+            matchId: publicId,
+            seq: newSeq,
+            cycle: match.cycle,
+            text: commentaryText,
+            source: "fallback",
+          },
+        },
+        ...(cycleEnded
+          ? [
+              {
+                eventId: `cycle:${publicId}:${match.cycle + 1}`,
+                matchId: publicId,
+                type: "match_cycle",
+                seq: newSeq,
+                payload: {
+                  type: "match_cycle",
+                  matchId: publicId,
+                  cycle: match.cycle + 1,
+                },
+              },
+            ]
+          : []),
       ],
       { session },
     );
@@ -469,18 +621,14 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     await this.overStates
       .updateOne(
         overKey,
-        { $set: { status: 'locked' }, $setOnInsert: overKey },
+        { $set: { status: "locked" }, $setOnInsert: overKey },
         { upsert: true, session },
       )
       .exec();
 
     if (overCompleted || inningsEnded) {
       await this.overStates
-        .updateOne(
-          overKey,
-          { $set: { totalRuns: totalOverRuns } },
-          { session },
-        )
+        .updateOne(overKey, { $set: { totalRuns: totalOverRuns } }, { session })
         .exec();
       await this.predictions.settleOver(
         publicId,
@@ -495,10 +643,10 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
           {
             eventId: `leaderboard:${publicId}:${match.cycle}:${match.innings}:${currentOver}`,
             matchId: publicId,
-            type: 'leaderboard',
+            type: "leaderboard",
             seq: newSeq,
             payload: {
-              type: 'leaderboard',
+              type: "leaderboard",
               matchId: publicId,
               cycle: match.cycle,
               innings: match.innings,
@@ -516,7 +664,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
           {
             eventId: `innings-summary:${publicId}:${match.cycle}:${match.innings}`,
             matchId: publicId,
-            type: 'innings_summary_requested',
+            type: "innings_summary_requested",
             seq: newSeq,
             payload: {
               matchId: publicId,
@@ -540,23 +688,30 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
         .session(session)
         .lean()
         .exec();
-      if (!currentLease) throw new Error('Simulator lease fencing token was superseded');
+      if (!currentLease)
+        throw new Error("Simulator lease fencing token was superseded");
     }
 
     simulatorHeartbeat.set(Math.floor(Date.now() / 1000));
-    return { seq: newSeq, delivery: deliveryDoc[0] };
+    return { seq: newSeq, delivery: deliveryDoc[0], commitTs };
   }
 
   private substituteBatter(state: ScoreState, match: MatchDocument): void {
-    if (state.striker !== 'next-batter' && state.nonStriker !== 'next-batter') return;
+    if (state.striker !== "next-batter" && state.nonStriker !== "next-batter")
+      return;
     const used = new Set(Object.keys(state.batterScores));
     const roster = match.innings === 1 ? match.rosterA : match.rosterB;
     const next = roster.find((p) => !used.has(p.id));
-    const replacement = next?.id ?? '';
-    if (state.striker === 'next-batter') state.striker = replacement;
-    if (state.nonStriker === 'next-batter') state.nonStriker = replacement;
+    const replacement = next?.id ?? "";
+    if (state.striker === "next-batter") state.striker = replacement;
+    if (state.nonStriker === "next-batter") state.nonStriker = replacement;
     if (replacement && !state.batterScores[replacement]) {
-      state.batterScores[replacement] = { runs: 0, balls: 0, fours: 0, sixes: 0 };
+      state.batterScores[replacement] = {
+        runs: 0,
+        balls: 0,
+        fours: 0,
+        sixes: 0,
+      };
     }
   }
 
@@ -565,7 +720,9 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     ownerId: string,
     session: ClientSession,
   ): Promise<number | null> {
-    const leaseSeconds = this.config.get<number>('SIMULATOR_LEASE_SECONDS') as number;
+    const leaseSeconds = this.config.get<number>(
+      "SIMULATOR_LEASE_SECONDS",
+    ) as number;
     const now = new Date();
     const expiresAt = new Date(now.getTime() + leaseSeconds * 1000);
     try {
@@ -586,11 +743,13 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       return lease?.fence ?? null;
     } catch (error) {
       if (
-        typeof error === 'object' &&
+        typeof error === "object" &&
         error !== null &&
         (error as { code?: number }).code === 11000
       ) {
-        throw new SimulatorLeaseConflict('Another simulator acquired the lease');
+        throw new SimulatorLeaseConflict(
+          "Another simulator acquired the lease",
+        );
       }
       throw error;
     }

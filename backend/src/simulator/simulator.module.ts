@@ -1,9 +1,10 @@
-import { Module } from '@nestjs/common';
-import { PredictionsModule } from '../predictions/predictions.module';
-import { SimulatorService } from './simulator.service';
+import { Module } from "@nestjs/common";
+import { PredictionsModule } from "../predictions/predictions.module";
+import { OutboxModule } from "../outbox/outbox.module";
+import { SimulatorService } from "./simulator.service";
 
 @Module({
-  imports: [PredictionsModule],
+  imports: [PredictionsModule, OutboxModule],
   providers: [SimulatorService],
   exports: [SimulatorService],
 })

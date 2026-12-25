@@ -1,12 +1,13 @@
-import { Module } from '@nestjs/common';
-import { ChatService } from './chat.service';
-import { ChatController } from './chat.controller';
-import { IdempotencyService } from '../common/utils/idempotency.service';
-import { RateLimitService } from '../common/utils/rate-limit.service';
-import { AiModule } from '../ai/ai.module';
+import { Module } from "@nestjs/common";
+import { ChatService } from "./chat.service";
+import { ChatController } from "./chat.controller";
+import { IdempotencyService } from "../common/utils/idempotency.service";
+import { RateLimitService } from "../common/utils/rate-limit.service";
+import { AiModule } from "../ai/ai.module";
+import { OutboxModule } from "../outbox/outbox.module";
 
 @Module({
-  imports: [AiModule],
+  imports: [AiModule, OutboxModule],
   controllers: [ChatController],
   providers: [ChatService, IdempotencyService, RateLimitService],
   exports: [ChatService],

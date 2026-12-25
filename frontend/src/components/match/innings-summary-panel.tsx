@@ -3,13 +3,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import { api } from "@/lib/api/client";
+import { ErrorState, LoadingState } from "@/components/ui/feedback";
 
 export function InningsSummaryPanel({ matchId }: { matchId: string }) {
   const query = useQuery({
     queryKey: ["innings-summary", matchId],
     queryFn: () => api.inningsSummary(matchId),
   });
-  if (!query.data?.length) return null;
+  if (query.isPending) return <LoadingState label="Loading completed innings summaries" />;
+  if (query.isError) {
+    return <ErrorState message="Completed innings summaries are unavailable." onRetry={() => void query.refetch()} />;
+  }
+  if (!query.data?.length) {
+    return <div className="empty-inline">No completed innings summaries yet.</div>;
+  }
 
   return (
     <section className="panel innings-summary-panel">

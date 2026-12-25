@@ -138,7 +138,7 @@ export function CommentaryTimeline({ matchId }: { matchId: string }) {
                         <span className={`delivery-result ${delivery.wicket ? "wicket" : deliveryLabel(delivery) === "4" ? "four" : deliveryLabel(delivery) === "6" ? "six" : delivery.extras.wide || delivery.extras.noball ? "extra" : ""}`}>{deliveryLabel(delivery)}</span>
                         <div className="delivery-copy">
                           <p>{line?.text ?? deliveryDescription(delivery)}</p>
-                          <small>{line ? "AI commentary" : "Delivery facts"} · seq {delivery.seq}</small>
+                          <small>{line?.source === "ai" ? "AI commentary" : "Verified delivery facts"} · seq {delivery.seq}</small>
                         </div>
                         <span className="delivery-total tabular">+{delivery.totalRuns}</span>
                       </li>

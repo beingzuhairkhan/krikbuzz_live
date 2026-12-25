@@ -59,4 +59,23 @@ describe("ordered match event store", () => {
     expect(current.receiveDelivery(ball(1))).toBe("duplicate");
     expect(useMatchStore.getState().deliveries).toHaveLength(2);
   });
+
+  it("does not let a delayed prior-innings ball overwrite the new scoreboard", () => {
+    const currentMatch = { ...match, cycle: 2, innings: 1, runs: 0 };
+    useMatchStore.getState().setMatch(currentMatch);
+    const priorInningsBall = {
+      ...ball(1),
+      cycle: 1,
+      innings: 2,
+      scoreAfterDelivery: { runs: 42, wickets: 3, legalBalls: 30 },
+    };
+
+    useMatchStore.getState().receiveDelivery(priorInningsBall);
+
+    expect(useMatchStore.getState().match).toMatchObject({
+      cycle: 2,
+      innings: 1,
+      runs: 0,
+    });
+  });
 });

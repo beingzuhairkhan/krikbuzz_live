@@ -1,14 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
-import { OutboxEvent, OutboxEventDocument } from '../database/schemas';
-import { AiRouterService } from './ai-router.service';
+import { Injectable, Logger } from "@nestjs/common";
+import { InjectModel } from "@nestjs/mongoose";
+import { Model } from "mongoose";
+import { OutboxEvent, OutboxEventDocument } from "../database/schemas";
+import { AiRouterService } from "./ai-router.service";
 import {
   Commentary,
   CommentaryDocument,
   Delivery,
   DeliveryDocument,
-} from '../database/schemas';
+} from "../database/schemas";
+import { fallbackCommentaryText } from "./commentary.util";
 
 @Injectable()
 export class CommentaryService {
@@ -16,44 +17,37 @@ export class CommentaryService {
 
   constructor(
     private readonly ai: AiRouterService,
-    @InjectModel(Commentary.name) private readonly commentary: Model<CommentaryDocument>,
-    @InjectModel(Delivery.name) private readonly deliveries: Model<DeliveryDocument>,
-    @InjectModel(OutboxEvent.name) private readonly outbox: Model<OutboxEventDocument>,
+    @InjectModel(Commentary.name)
+    private readonly commentary: Model<CommentaryDocument>,
+    @InjectModel(Delivery.name)
+    private readonly deliveries: Model<DeliveryDocument>,
+    @InjectModel(OutboxEvent.name)
+    private readonly outbox: Model<OutboxEventDocument>,
   ) {}
 
   private buildPrompt(text: string): string {
     return [
-      'You are a cricket commentator.',
-      'Use ONLY the facts in the JSON below.',
-      'Do NOT invent player names, runs, wickets, milestones, shot direction, weather, or crowd reactions.',
-      'One short sentence, max 140 characters.',
-      'Data:',
+      "You are a cricket commentator.",
+      "Use ONLY the facts in the JSON below.",
+      "Do NOT invent player names, runs, wickets, milestones, shot direction, weather, or crowd reactions.",
+      "One short sentence, max 140 characters.",
+      "Data:",
       text,
-    ].join('\n');
-  }
-
-  private fallbackLine(delivery: Record<string, unknown>): string {
-    const runs = Number(delivery.runsOffBat ?? 0);
-    const extras = (delivery.extras ?? {}) as Record<string, number>;
-    const extraTotal =
-      (extras.wide ?? 0) + (extras.noball ?? 0) + (extras.bye ?? 0) + (extras.legbye ?? 0);
-    const wicket = delivery.wicket as { kind?: string } | null | undefined;
-    const legalBall = delivery.legal !== false;
-    if (wicket) return `WICKET! ${wicket.kind} dismissal.`;
-    if (runs === 6) return 'SIX! Maximum.';
-    if (runs === 4) return 'FOUR! Boundary.';
-    if (runs > 0) return `${runs} run${runs > 1 ? 's' : ''} off the delivery.`;
-    if (extraTotal > 0) return `Extra: ${extraTotal} run${extraTotal > 1 ? 's' : ''}.`;
-    if (legalBall) return 'Dot ball.';
-    return 'Delivery completed.';
+    ].join("\n");
   }
 
   private extractJson(raw: string): unknown {
-    const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
+    const trimmed = raw
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/```$/, "");
     return JSON.parse(trimmed);
   }
 
-  private isGroundedCommentary(text: string, delivery: DeliveryDocument): boolean {
+  private isGroundedCommentary(
+    text: string,
+    delivery: DeliveryDocument,
+  ): boolean {
     if (text.trim().length === 0 || text.length > 140) return false;
     const extras = delivery.extras;
     const numbers = new Set(
@@ -74,59 +68,66 @@ export class CommentaryService {
     }
 
     const allowedWords = new Set([
-      'a',
-      'the',
-      'ball',
-      'delivery',
-      'completed',
-      'extra',
-      'extras',
-      'run',
-      'runs',
-      'off',
-      'wicket',
-      'wickets',
-      'dot',
-      'boundary',
-      'boundaries',
-      'maximum',
-      'dismissal',
-      'bowled',
-      'caught',
-      'lbw',
-      'runout',
-      'stumped',
-      'hitwicket',
-      'wide',
-      'no',
-      'bye',
-      'legbye',
-      'score',
-      'of',
-      'at',
-      'after',
-      'with',
-      'is',
-      'and',
-      'for',
-      'single',
-      'double',
-      'triple',
-      'four',
-      'four!',
-      'six',
-      'six!',
+      "a",
+      "the",
+      "ball",
+      "delivery",
+      "completed",
+      "extra",
+      "extras",
+      "run",
+      "runs",
+      "off",
+      "wicket",
+      "wickets",
+      "dot",
+      "boundary",
+      "boundaries",
+      "maximum",
+      "dismissal",
+      "bowled",
+      "caught",
+      "lbw",
+      "runout",
+      "stumped",
+      "hitwicket",
+      "wide",
+      "no",
+      "bye",
+      "legbye",
+      "score",
+      "of",
+      "at",
+      "after",
+      "with",
+      "is",
+      "and",
+      "for",
+      "single",
+      "double",
+      "triple",
+      "four",
+      "four!",
+      "six",
+      "six!",
     ]);
     const wicketKind = delivery.wicket?.kind.toLowerCase();
     if (wicketKind) allowedWords.add(wicketKind);
     const words = text.toLowerCase().match(/[\p{L}]+/gu) ?? [];
     if (words.some((word) => !allowedWords.has(word))) return false;
 
-    if (/\b(?:six|maximum)\b/i.test(text) && delivery.runsOffBat !== 6) return false;
-    if (/\b(?:four|boundary|boundaries)\b/i.test(text) && ![4, 6].includes(delivery.runsOffBat)) {
+    if (/\b(?:six|maximum)\b/i.test(text) && delivery.runsOffBat !== 6)
       return false;
-    }
-    if (/\bdot\b/i.test(text) && (delivery.totalRuns !== 0 || !delivery.legal)) {
+    if (/\bfour\b/i.test(text) && delivery.runsOffBat !== 4) return false;
+    if (
+      /\b(?:boundary|boundaries)\b/i.test(text) &&
+      ![4, 6].includes(delivery.runsOffBat)
+    )
+      return false;
+    if (
+      /\bdot\b/i.test(text) &&
+      (delivery.totalRuns !== 0 || !delivery.legal)
+    ) {
       return false;
     }
     if (/\bwicket\b/i.test(text) && !delivery.wicket) return false;
@@ -153,7 +154,7 @@ export class CommentaryService {
       .findOne({ matchId, seq })
       .lean()
       .exec();
-    if (existing && existing.source === 'ai') return;
+    if (existing && existing.source === "ai") return;
 
     const facts = JSON.stringify({
       runsOffBat: delivery.runsOffBat,
@@ -165,8 +166,7 @@ export class CommentaryService {
     });
 
     let text: string;
-    let source: 'ai' | 'fallback' = 'ai';
-    let generationFailed = false;
+    let source: "ai" | "fallback" = "ai";
     try {
       const result = await this.ai.complete({
         system: this.buildPrompt(facts),
@@ -174,25 +174,25 @@ export class CommentaryService {
         json: false,
         maxTokens: 80,
         validate: (candidate) =>
-          this.isGroundedCommentary(candidate.trim(), delivery as DeliveryDocument),
+          this.isGroundedCommentary(
+            candidate.trim(),
+            delivery as DeliveryDocument,
+          ),
       });
       text = result.text.trim().slice(0, 240);
     } catch {
-      text = this.fallbackLine(delivery as unknown as Record<string, unknown>);
-      source = 'fallback';
-      generationFailed = true;
+      text = fallbackCommentaryText(delivery as DeliveryDocument);
+      source = "fallback";
     }
 
     const session = await this.commentary.startSession();
-    let existingAi = false;
     try {
       await session.withTransaction(async () => {
         const current = await this.commentary
           .findOne({ matchId, seq })
           .session(session)
           .exec();
-        if (current?.source === 'ai') {
-          existingAi = true;
+        if (current?.source === "ai") {
           return;
         }
         if (current?.source === source && current.text === text) return;
@@ -209,10 +209,10 @@ export class CommentaryService {
             {
               eventId: `commentary:${matchId}:${seq}:${source}`,
               matchId,
-              type: 'commentary',
+              type: "commentary",
               seq,
               payload: {
-                type: 'commentary',
+                type: "commentary",
                 matchId,
                 seq,
                 cycle: delivery.cycle,
@@ -226,9 +226,6 @@ export class CommentaryService {
       });
     } finally {
       await session.endSession();
-    }
-    if (generationFailed && !existingAi) {
-      throw new Error(`Commentary AI unavailable for ${matchId}#${seq}; fallback persisted`);
     }
   }
 }

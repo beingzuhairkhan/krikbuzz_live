@@ -53,6 +53,8 @@ export interface BallEvent {
   type: "ball";
   matchId: string;
   seq: number;
+  cycle: number;
+  innings: number;
   commitTs?: number;
   ball: Omit<Delivery, "matchId" | "cycle" | "innings" | "scoreAfterDelivery">;
   score: Record<string, unknown> | null;

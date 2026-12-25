@@ -15,8 +15,9 @@ WebSockets, and optional Groq/Gemini providers.
 - **Outbox publisher:** Polls committed MongoDB events and publishes/enqueues
   them. Unpublished events remain retryable; MongoDB delivery history is the
   recovery source.
-- **Workers:** BullMQ commentary and innings-summary processors. Run workers
-  separately in production with `WORKER_MODE=true`.
+- **Workers:** BullMQ commentary and innings-summary processors run in the API
+  process by default. Set `WORKER_MODE=false` to disable them or `true` to
+  enable them explicitly (including in tests).
 - **AI:** Groq first and Gemini second. Provider output is validated against
   match facts. Commentary and summaries have deterministic factual fallbacks;
   chat moderation fails closed if neither provider is available. Ask can answer
@@ -51,14 +52,16 @@ or commit it. Fill in MongoDB, Redis, CORS, and optional AI provider settings.
 
 ## Cloud deployment
 
-Configure these variables in the API and worker cloud services:
+Configure these variables in the API cloud service (a separate worker service
+is optional):
 
 - MongoDB: `MONGODB_URI` and `MONGODB_DB` for a replica set or Atlas cluster.
-- Redis: `REDIS_URL` for Redis 7+; the API and worker must share it.
+- Redis: `REDIS_URL` for Redis 7+; all API/worker processes must share it.
 - Auth: `JWT_SECRET`, `JWT_EXPIRES_IN`, `JWT_ISSUER`, `JWT_AUDIENCE`.
 - Browser: exact HTTPS origins in `CORS_ORIGINS` and `WS_ALLOWED_ORIGINS`.
 - AI: `GROQ_API_KEY` and/or `GEMINI_API_KEY`.
-- Runtime: `WORKER_MODE=false` for the API and `WORKER_MODE=true` for the worker.
+- Runtime: `WORKER_MODE` defaults to enabled in the API process. For a separate
+  worker deployment, set it to `false` on the API and `true` on the worker.
 
 GitHub Actions integration/E2E runs use repository secrets
 `TEST_MONGODB_URI` and `TEST_REDIS_URL`. Use isolated cloud test databases and
@@ -80,8 +83,8 @@ npm run seed
 npm run start
 ```
 
-Set `WORKER_MODE=false` for the API process and `WORKER_MODE=true` for a
-separate worker process. For development, run these in separate terminals:
+For development, workers run in the API process by default. To run them
+separately instead, use these two terminals:
 
 ```powershell
 # API
@@ -111,50 +114,50 @@ npm run seed
 Copy `.env.example` to `.env`. MongoDB, Redis, and `JWT_SECRET` are required.
 AI keys are optional; never put production values in `.env.example`.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `NODE_ENV` | `development` | `development`, `test`, or `production` |
-| `PORT` | `3000` | HTTP port |
-| `PUBLIC_API_URL` | empty | Public API URL for deployment references |
-| `MONGODB_URI` | required | MongoDB Atlas/local replica-set URI |
-| `MONGODB_DB` | `krikbuzz` | Database name |
-| `MONGO_MAX_POOL` | `20` | MongoDB connection pool size |
-| `MONGO_SERVER_SELECTION_MS` | `8000` | MongoDB server-selection timeout |
-| `REDIS_URL` | required | Redis 7+ URL shared by API and worker |
-| `REDIS_MAX_POOL` | `30` | Reserved Redis connection-pool setting |
-| `JWT_SECRET` | required | At least 32 characters |
-| `JWT_EXPIRES_IN` | `1h` | JWT lifetime |
-| `JWT_ISSUER` | `krikbuzz` | JWT issuer |
-| `JWT_AUDIENCE` | `krikbuzz-api` | JWT audience |
-| `CORS_ORIGINS` | empty | Comma-separated browser origins for HTTP CORS |
-| `GROQ_API_KEY` | empty | Optional Groq key |
-| `GROQ_MODEL` | `llama-3.1-8b-instant` | Groq model |
-| `GEMINI_API_KEY` | empty | Optional Gemini key |
-| `GEMINI_MODEL` | `gemini-1.5-flash` | Gemini model |
-| `AI_TIMEOUT_MS` | `4000` | Per-provider timeout |
-| `AI_TOTAL_DEADLINE_MS` | `9000` | Total AI request deadline |
-| `AI_MAX_RETRIES` | `1` | Retries per provider |
-| `AI_CONCURRENCY` | `4` | Per-process AI concurrency |
-| `SIMULATOR_ENABLED` | `true` | Enable the simulator scheduler |
-| `SIMULATOR_INTERVAL_MS` | `2000` | Tick interval; maximum 3000 ms |
-| `SIMULATOR_SEED` | `1` | Deterministic simulator seed |
-| `SIMULATOR_LEASE_SECONDS` | `15` | Distributed simulator lease lifetime |
-| `CHAT_RATE_LIMIT` | `5` | Allowed chat posts per user/match window |
-| `CHAT_RATE_WINDOW_SECONDS` | `10` | Chat rate-limit window |
-| `WS_HEARTBEAT_MS` | `30000` | WebSocket ping and reconciliation base interval |
-| `WS_MAX_BUFFERED_BYTES` | `1048576` | WebSocket maximum inbound payload size |
-| `WS_MAX_CONNECTIONS` | `5000` | Maximum connections per API process |
-| `WS_REPLAY_BATCH` | `200` | MongoDB replay batch size |
-| `WS_ALLOWED_ORIGINS` | empty | Optional comma-separated browser origins for WS |
-| `ASK_RATE_LIMIT` | `10` | Ask requests allowed per IP window |
-| `ASK_RATE_WINDOW_SECONDS` | `60` | Ask rate-limit window |
-| `OUTBOX_POLL_MS` | `500` | Outbox poll interval |
-| `OUTBOX_BATCH` | `100` | Outbox batch size |
-| `WORKER_MODE` | unset | `true` enables BullMQ processors; set false on API |
-| `LOG_LEVEL` | `info` | Pino level: fatal, error, warn, info, debug, trace |
-| `ADMIN_BOOTSTRAP_EMAIL` | empty | Optional admin CLI input |
-| `ADMIN_BOOTSTRAP_PASSWORD` | empty | Optional admin CLI input |
-| `ADMIN_BOOTSTRAP_NAME` | empty | Optional admin CLI input |
+| Variable                    | Default                | Purpose                                                               |
+| --------------------------- | ---------------------- | --------------------------------------------------------------------- |
+| `NODE_ENV`                  | `development`          | `development`, `test`, or `production`                                |
+| `PORT`                      | `3000`                 | HTTP port                                                             |
+| `PUBLIC_API_URL`            | empty                  | Public API URL for deployment references                              |
+| `MONGODB_URI`               | required               | MongoDB Atlas/local replica-set URI                                   |
+| `MONGODB_DB`                | `krikbuzz`             | Database name                                                         |
+| `MONGO_MAX_POOL`            | `20`                   | MongoDB connection pool size                                          |
+| `MONGO_SERVER_SELECTION_MS` | `8000`                 | MongoDB server-selection timeout                                      |
+| `REDIS_URL`                 | required               | Redis 7+ URL shared by API and worker                                 |
+| `REDIS_MAX_POOL`            | `30`                   | Reserved Redis connection-pool setting                                |
+| `JWT_SECRET`                | required               | At least 32 characters                                                |
+| `JWT_EXPIRES_IN`            | `1h`                   | JWT lifetime                                                          |
+| `JWT_ISSUER`                | `krikbuzz`             | JWT issuer                                                            |
+| `JWT_AUDIENCE`              | `krikbuzz-api`         | JWT audience                                                          |
+| `CORS_ORIGINS`              | empty                  | Comma-separated browser origins for HTTP CORS                         |
+| `GROQ_API_KEY`              | empty                  | Optional Groq key                                                     |
+| `GROQ_MODEL`                | `llama-3.1-8b-instant` | Groq model                                                            |
+| `GEMINI_API_KEY`            | empty                  | Optional Gemini key                                                   |
+| `GEMINI_MODEL`              | `gemini-1.5-flash`     | Gemini model                                                          |
+| `AI_TIMEOUT_MS`             | `4000`                 | Per-provider timeout                                                  |
+| `AI_TOTAL_DEADLINE_MS`      | `9000`                 | Total AI request deadline                                             |
+| `AI_MAX_RETRIES`            | `1`                    | Retries per provider                                                  |
+| `AI_CONCURRENCY`            | `4`                    | Per-process AI concurrency                                            |
+| `SIMULATOR_ENABLED`         | `true`                 | Enable the simulator scheduler                                        |
+| `SIMULATOR_INTERVAL_MS`     | `1000`                 | Simulator tick interval; runtime caps it at 1000 ms                   |
+| `SIMULATOR_SEED`            | `1`                    | Deterministic simulator seed                                          |
+| `SIMULATOR_LEASE_SECONDS`   | `15`                   | Distributed simulator lease lifetime                                  |
+| `CHAT_RATE_LIMIT`           | `5`                    | Allowed chat posts per user/match window                              |
+| `CHAT_RATE_WINDOW_SECONDS`  | `10`                   | Chat rate-limit window                                                |
+| `WS_HEARTBEAT_MS`           | `30000`                | WebSocket ping and reconciliation base interval                       |
+| `WS_MAX_BUFFERED_BYTES`     | `1048576`              | WebSocket maximum inbound payload size                                |
+| `WS_MAX_CONNECTIONS`        | `5000`                 | Maximum connections per API process                                   |
+| `WS_REPLAY_BATCH`           | `200`                  | MongoDB replay batch size                                             |
+| `WS_ALLOWED_ORIGINS`        | empty                  | Optional comma-separated browser origins for WS                       |
+| `ASK_RATE_LIMIT`            | `10`                   | Ask requests allowed per IP window                                    |
+| `ASK_RATE_WINDOW_SECONDS`   | `60`                   | Ask rate-limit window                                                 |
+| `OUTBOX_POLL_MS`            | `500`                  | Outbox poll interval                                                  |
+| `OUTBOX_BATCH`              | `100`                  | Outbox batch size                                                     |
+| `WORKER_MODE`               | `auto`                 | Workers run in the API process except in tests; `false` disables them |
+| `LOG_LEVEL`                 | `info`                 | Pino level: fatal, error, warn, info, debug, trace                    |
+| `ADMIN_BOOTSTRAP_EMAIL`     | empty                  | Optional admin CLI input                                              |
+| `ADMIN_BOOTSTRAP_PASSWORD`  | empty                  | Optional admin CLI input                                              |
+| `ADMIN_BOOTSTRAP_NAME`      | empty                  | Optional admin CLI input                                              |
 
 `WS_ALLOWED_ORIGINS` left empty permits browser origins; set it in production.
 HTTP CORS with an empty `CORS_ORIGINS` disables cross-origin browser access.
@@ -165,30 +168,30 @@ Swagger UI: `http://localhost:3000/api/docs`
 
 All paths below include the `/api` prefix:
 
-| Method | Path | Auth | Description |
-| --- | --- | --- | --- |
-| `GET` | `/health` | Public | Liveness (`{"status":"ok"}`) |
-| `GET` | `/health/live` | Public | Liveness alias |
-| `GET` | `/health/ready` | Public | MongoDB + Redis ping |
-| `GET` | `/metrics` | Public | Prometheus text metrics |
-| `POST` | `/auth/signup` | Public | Create fan and return `{token,user}` |
-| `POST` | `/auth/login` | Public | Login and return `{token,user}` |
-| `POST` | `/auth/me` | Bearer | Authenticated token check |
-| `GET` | `/users/me` | Bearer | Current user |
-| `GET` | `/matches` | Public | Match list |
-| `GET` | `/matches/:id` | Public | Match snapshot |
-| `GET` | `/matches/:id/balls?since=N` | Public | Deliveries where `seq > N`, ascending |
-| `GET` | `/matches/:id/scorecard` | Public | Match scorecard |
-| `GET` | `/matches/:id/commentary` | Public | Recent commentary |
-| `GET` | `/matches/:id/commentary/:seq` | Public | Commentary for a delivery |
-| `GET` | `/matches/:id/innings-summary` | Public | Innings summaries |
-| `POST` | `/matches/:id/simulate` | Admin | Advance one delivery (202) |
-| `POST` | `/matches/:id/predictions` | Bearer | Predict next-over run bucket |
-| `GET` | `/matches/:id/predictions/me` | Bearer | Current user's predictions |
-| `GET` | `/matches/:id/leaderboard` | Public | Match leaderboard |
-| `POST` | `/matches/:id/chat` | Bearer | Moderated chat post |
-| `GET` | `/matches/:id/chat?before=ID` | Public | Cursor-paginated chat history |
-| `POST` | `/matches/:id/ask` | Public | Ask a grounded match question |
+| Method | Path                           | Auth   | Description                           |
+| ------ | ------------------------------ | ------ | ------------------------------------- |
+| `GET`  | `/health`                      | Public | Liveness (`{"status":"ok"}`)          |
+| `GET`  | `/health/live`                 | Public | Liveness alias                        |
+| `GET`  | `/health/ready`                | Public | MongoDB + Redis ping                  |
+| `GET`  | `/metrics`                     | Public | Prometheus text metrics               |
+| `POST` | `/auth/signup`                 | Public | Create fan and return `{token,user}`  |
+| `POST` | `/auth/login`                  | Public | Login and return `{token,user}`       |
+| `POST` | `/auth/me`                     | Bearer | Authenticated token check             |
+| `GET`  | `/users/me`                    | Bearer | Current user                          |
+| `GET`  | `/matches`                     | Public | Match list                            |
+| `GET`  | `/matches/:id`                 | Public | Match snapshot                        |
+| `GET`  | `/matches/:id/balls?since=N`   | Public | Deliveries where `seq > N`, ascending |
+| `GET`  | `/matches/:id/scorecard`       | Public | Match scorecard                       |
+| `GET`  | `/matches/:id/commentary`      | Public | Recent commentary                     |
+| `GET`  | `/matches/:id/commentary/:seq` | Public | Commentary for a delivery             |
+| `GET`  | `/matches/:id/innings-summary` | Public | Innings summaries                     |
+| `POST` | `/matches/:id/simulate`        | Admin  | Advance one delivery (202)            |
+| `POST` | `/matches/:id/predictions`     | Bearer | Predict next-over run bucket          |
+| `GET`  | `/matches/:id/predictions/me`  | Bearer | Current user's predictions            |
+| `GET`  | `/matches/:id/leaderboard`     | Public | Match leaderboard                     |
+| `POST` | `/matches/:id/chat`            | Bearer | Moderated chat post                   |
+| `GET`  | `/matches/:id/chat?before=ID`  | Public | Cursor-paginated chat history         |
+| `POST` | `/matches/:id/ask`             | Public | Ask a grounded match question         |
 
 Example requests (replace `<TOKEN>` with the login token):
 
@@ -247,9 +250,9 @@ ws://localhost:3000/ws?matchId=demo&since=0
 `since` is the last contiguous delivery sequence the client applied. Ball events
 contain `seq`, `commitTs`, delivery details, and score. The server sends a
 `ready` event after the initial replay handoff; later events are delivered in
-sequence order. `commitTs` is stamped immediately after the delivery transaction
-commits and copied to MongoDB delivery history, the outbox payload, Redis cache,
-and WebSocket ball event. Load-test latency excludes replay frames received
+sequence order. `commitTs` is captured in the delivery transaction and copied to MongoDB
+delivery history, the outbox payload, Redis cache, and WebSocket ball event.
+It approximates commit-to-broadcast latency. Load-test latency excludes replay frames received
 before `ready`.
 
 Reconnect algorithm:
@@ -271,11 +274,11 @@ the latest known cursor.
 Minimal Node.js client:
 
 ```js
-const WebSocket = require('ws');
-const ws = new WebSocket('ws://localhost:3000/ws?matchId=demo&since=0');
-ws.on('message', (raw) => {
+const WebSocket = require("ws");
+const ws = new WebSocket("ws://localhost:3000/ws?matchId=demo&since=0");
+ws.on("message", (raw) => {
   const event = JSON.parse(raw.toString());
-  if (event.type === 'ball') console.log(event.seq, event.score);
+  if (event.type === "ball") console.log(event.seq, event.score);
 });
 ```
 
@@ -351,8 +354,9 @@ client/server clocks synchronized for meaningful absolute latency.
    Never log or commit them.
 3. Run migrations/index creation as part of application startup, seed the demo
    match if required, and bootstrap an admin through the CLI.
-4. Deploy the API with `WORKER_MODE=false`, then deploy one or more worker
-   processes with `WORKER_MODE=true`.
+4. Deploy the API with the default in-process workers. If worker throughput
+   later requires scaling separately, set `WORKER_MODE=false` on the API and
+   run one or more worker processes with `WORKER_MODE=true`.
 5. Route HTTPS and WSS traffic to the API. Configure HTTP CORS and
    `WS_ALLOWED_ORIGINS`; protect `/api/metrics` at the ingress if it should be
    internal-only.
@@ -369,8 +373,9 @@ npm run seed
 npm run start
 ```
 
-For the API, use `WORKER_MODE=false`. Start the worker as a separate process
-with `WORKER_MODE=true`:
+Workers run in the API process unless explicitly disabled. To scale them as a
+separate process, disable the in-process workers and start one or more worker
+processes with the shared Redis and MongoDB configuration:
 
 ```powershell
 $env:WORKER_MODE = 'true'

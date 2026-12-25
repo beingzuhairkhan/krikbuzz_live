@@ -54,8 +54,16 @@ function normalizeBallEvent(
   return {
     matchId,
     seq: value.seq,
-    cycle: numberField(ball.cycle) ? ball.cycle : match?.cycle ?? 1,
-    innings: numberField(ball.innings) ? ball.innings : match?.innings ?? 1,
+    cycle: numberField(value.cycle)
+      ? value.cycle
+      : numberField(ball.cycle)
+        ? ball.cycle
+        : match?.cycle ?? 1,
+    innings: numberField(value.innings)
+      ? value.innings
+      : numberField(ball.innings)
+        ? ball.innings
+        : match?.innings ?? 1,
     over: ball.over,
     ballInOver: ball.ballInOver,
     batterId: ball.batterId,

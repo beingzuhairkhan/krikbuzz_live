@@ -36,15 +36,16 @@ export function MatchShell({ matchId, children }: { matchId: string; children: R
   if (!snapshot && query.isPending) {
     return <main className="match-page"><div className="breadcrumb"><Link href="/matches"><ArrowLeft size={14} /> Matches</Link><ChevronRight size={13} /> {matchId}</div><MatchSkeleton /></main>;
   }
-  if (!snapshot) {
+  if (!snapshot || snapshot.publicId !== matchId) {
     return (
       <main className="match-page">
         <div className="breadcrumb"><Link href="/matches"><ArrowLeft size={14} /> Matches</Link><ChevronRight size={13} /> {matchId}</div>
         <ErrorState
-          title="Match unavailable"
+          title={query.error instanceof Error && "status" in query.error && query.error.status === 404 ? "Match not found" : "Match unavailable"}
           message={query.error instanceof Error ? query.error.message : "The backend did not return this match."}
           onRetry={() => void query.refetch()}
         />
+        <Link className="text-link" href="/">Return home</Link>
       </main>
     );
   }

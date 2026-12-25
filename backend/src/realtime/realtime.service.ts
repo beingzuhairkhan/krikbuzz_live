@@ -1,19 +1,28 @@
-import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { WebSocketServer, WebSocket } from 'ws';
-import { IncomingMessage } from 'http';
-import type { Server as HttpServer } from 'http';
-import Redis from 'ioredis';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
-import { ConfigService } from '@nestjs/config';
-import { REDIS_SUBSCRIBER } from '../redis/redis.module';
-import { Delivery, DeliveryDocument, Match, MatchDocument } from '../database/schemas';
-import { wsConnections, ballBroadcastLatency, replayLag } from '../observability/metrics';
+import { Inject, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { WebSocketServer, WebSocket } from "ws";
+import { IncomingMessage } from "http";
+import type { Server as HttpServer } from "http";
+import Redis from "ioredis";
+import { InjectModel } from "@nestjs/mongoose";
+import { Model } from "mongoose";
+import { ConfigService } from "@nestjs/config";
+import { REDIS_SUBSCRIBER } from "../redis/redis.module";
+import {
+  Delivery,
+  DeliveryDocument,
+  Match,
+  MatchDocument,
+} from "../database/schemas";
+import {
+  wsConnections,
+  ballBroadcastLatency,
+  replayLag,
+} from "../observability/metrics";
 
 interface SocketMeta {
   matchId: string | null;
   lastDeliveredSeq: number;
-  mode: 'replay' | 'live';
+  mode: "replay" | "live";
   buffer: Map<number, string>;
   reconciling: boolean;
   isAlive: boolean;
@@ -31,7 +40,7 @@ interface BallPayload {
 
 function commitTimestamp(document: object): number | undefined {
   const commitTs = (document as { commitTs?: unknown }).commitTs;
-  return typeof commitTs === 'number' && Number.isFinite(commitTs)
+  return typeof commitTs === "number" && Number.isFinite(commitTs)
     ? commitTs
     : undefined;
 }
@@ -43,28 +52,30 @@ export class RealtimeService implements OnModuleDestroy {
   private readonly sockets = new Map<WebSocket, SocketMeta>();
   private heartbeat: NodeJS.Timeout | null = null;
   private reconciler: NodeJS.Timeout | null = null;
-  private channelHandler: ((channel: string, message: string) => void) | null = null;
+  private channelHandler: ((channel: string, message: string) => void) | null =
+    null;
   private subscribedChannels = new Set<string>();
 
   constructor(
     @Inject(REDIS_SUBSCRIBER) private readonly redisSub: Redis,
     private readonly config: ConfigService,
     @InjectModel(Match.name) private readonly matches: Model<MatchDocument>,
-    @InjectModel(Delivery.name) private readonly deliveries: Model<DeliveryDocument>,
+    @InjectModel(Delivery.name)
+    private readonly deliveries: Model<DeliveryDocument>,
   ) {}
 
   attach(httpServer: HttpServer): void {
     this.wss = new WebSocketServer({
       server: httpServer,
-      path: '/ws',
-      maxPayload: this.config.get<number>('WS_MAX_BUFFERED_BYTES') as number,
+      path: "/ws",
+      maxPayload: this.config.get<number>("WS_MAX_BUFFERED_BYTES") as number,
     });
 
-    this.wss.on('connection', (socket: WebSocket, req: IncomingMessage) => {
+    this.wss.on("connection", (socket: WebSocket, req: IncomingMessage) => {
       void this.onConnection(socket, req);
     });
 
-    const hb = this.config.get<number>('WS_HEARTBEAT_MS') as number;
+    const hb = this.config.get<number>("WS_HEARTBEAT_MS") as number;
     this.heartbeat = setInterval(() => this.sweepDeadSockets(), hb);
     this.heartbeat.unref();
 
@@ -77,9 +88,9 @@ export class RealtimeService implements OnModuleDestroy {
     this.channelHandler = (channel: string, message: string) => {
       this.broadcastFromRedis(channel, message);
     };
-    this.redisSub.on('message', this.channelHandler);
-    this.redisSub.on('reconnect', () => {
-      this.logger.warn('Redis subscriber reconnecting; resubscribing');
+    this.redisSub.on("message", this.channelHandler);
+    this.redisSub.on("reconnect", () => {
+      this.logger.warn("Redis subscriber reconnecting; resubscribing");
       void this.resubscribe();
     });
   }
@@ -88,10 +99,10 @@ export class RealtimeService implements OnModuleDestroy {
     if (this.heartbeat) clearInterval(this.heartbeat);
     if (this.reconciler) clearInterval(this.reconciler);
     if (this.channelHandler) {
-      this.redisSub.off('message', this.channelHandler);
+      this.redisSub.off("message", this.channelHandler);
     }
     for (const socket of this.sockets.keys()) {
-      socket.close(1001, 'server-shutdown');
+      socket.close(1001, "server-shutdown");
     }
     this.wss?.close();
   }
@@ -102,37 +113,43 @@ export class RealtimeService implements OnModuleDestroy {
         await this.redisSub.subscribe(ch);
       } catch (err) {
         this.logger.warn(
-          `Redis resubscribe failed: ${err instanceof Error ? err.name : 'unknown error'}`,
+          `Redis resubscribe failed: ${err instanceof Error ? err.name : "unknown error"}`,
         );
       }
     }
   }
 
-  private async onConnection(socket: WebSocket, req: IncomingMessage): Promise<void> {
-    if (this.sockets.size >= (this.config.get<number>('WS_MAX_CONNECTIONS') as number)) {
-      socket.close(1013, 'connection-limit-reached');
+  private async onConnection(
+    socket: WebSocket,
+    req: IncomingMessage,
+  ): Promise<void> {
+    if (
+      this.sockets.size >=
+      (this.config.get<number>("WS_MAX_CONNECTIONS") as number)
+    ) {
+      socket.close(1013, "connection-limit-reached");
       return;
     }
 
     if (!this.originAllowed(req)) {
-      socket.close(1008, 'origin-not-allowed');
+      socket.close(1008, "origin-not-allowed");
       return;
     }
 
-    const url = new URL(req.url ?? '/ws', 'http://localhost');
-    const matchId = url.searchParams.get('matchId');
-    const sinceRaw = url.searchParams.get('since') ?? '0';
+    const url = new URL(req.url ?? "/ws", "http://localhost");
+    const matchId = url.searchParams.get("matchId");
+    const sinceRaw = url.searchParams.get("since") ?? "0";
     const since = /^\d+$/.test(sinceRaw) ? parseInt(sinceRaw, 10) : NaN;
 
     if (!matchId || Number.isNaN(since) || since < 0) {
-      socket.close(1008, 'invalid-matchId-or-since');
+      socket.close(1008, "invalid-matchId-or-since");
       return;
     }
 
     const meta: SocketMeta = {
       matchId,
       lastDeliveredSeq: since,
-      mode: 'replay',
+      mode: "replay",
       buffer: new Map(),
       reconciling: false,
       isAlive: true,
@@ -141,26 +158,26 @@ export class RealtimeService implements OnModuleDestroy {
     this.sockets.set(socket, meta);
     wsConnections.set(this.sockets.size);
 
-    socket.on('pong', () => {
+    socket.on("pong", () => {
       meta.isAlive = true;
     });
-    socket.on('close', () => {
+    socket.on("close", () => {
       this.sockets.delete(socket);
       wsConnections.set(this.sockets.size);
     });
-    socket.on('error', () => {
+    socket.on("error", () => {
       this.sockets.delete(socket);
       wsConnections.set(this.sockets.size);
     });
-    socket.on('message', (data: Buffer, isBinary: boolean) => {
+    socket.on("message", (data: Buffer, isBinary: boolean) => {
       if (isBinary) {
-        socket.close(1003, 'binary-not-supported');
+        socket.close(1003, "binary-not-supported");
         return;
       }
       // We only support client pings for keepalive.
-      const text = data.toString('utf8').slice(0, 128);
-      if (text === 'ping') socket.send(JSON.stringify({ type: 'pong' }));
-      else socket.close(1008, 'unsupported-message');
+      const text = data.toString("utf8").slice(0, 128);
+      if (text === "ping") socket.send(JSON.stringify({ type: "pong" }));
+      else socket.close(1008, "unsupported-message");
     });
 
     // Start the race-free handoff sequence.
@@ -168,8 +185,8 @@ export class RealtimeService implements OnModuleDestroy {
   }
 
   private originAllowed(req: IncomingMessage): boolean {
-    const allowed = (this.config.get<string>('WS_ALLOWED_ORIGINS') || '')
-      .split(',')
+    const allowed = (this.config.get<string>("WS_ALLOWED_ORIGINS") || "")
+      .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     if (allowed.length === 0) return true; // open by default (non-browser clients)
@@ -195,7 +212,7 @@ export class RealtimeService implements OnModuleDestroy {
       // 4-5. Read the committed high-water mark from Mongo.
       const highWater = await this.readHighWater(matchId);
       if (since > highWater) {
-        socket.close(1008, 'invalid-replay-cursor');
+        socket.close(1008, "invalid-replay-cursor");
         return;
       }
 
@@ -204,13 +221,21 @@ export class RealtimeService implements OnModuleDestroy {
 
       // 7-9. Drain buffered events, skipping already-delivered seqs.
       while (meta.buffer.size > 0) {
-        const [seq, payload] = [...meta.buffer.entries()].sort((a, b) => a[0] - b[0])[0];
+        const [seq, payload] = [...meta.buffer.entries()].sort(
+          (a, b) => a[0] - b[0],
+        )[0];
         if (seq <= meta.lastDeliveredSeq) {
           meta.buffer.delete(seq);
           continue;
         }
         if (seq > meta.lastDeliveredSeq + 1) {
-          await this.fillGap(socket, meta, matchId, meta.lastDeliveredSeq + 1, seq - 1);
+          await this.fillGap(
+            socket,
+            meta,
+            matchId,
+            meta.lastDeliveredSeq + 1,
+            seq - 1,
+          );
         }
         if (socket.readyState !== WebSocket.OPEN) return;
         socket.send(payload);
@@ -222,16 +247,20 @@ export class RealtimeService implements OnModuleDestroy {
       }
 
       // 10. Switch to live mode.
-      meta.mode = 'live';
+      meta.mode = "live";
       replayLag.observe(Math.max(0, meta.lastDeliveredSeq - since));
       socket.send(
-        JSON.stringify({ type: 'ready', matchId, lastDeliveredSeq: meta.lastDeliveredSeq }),
+        JSON.stringify({
+          type: "ready",
+          matchId,
+          lastDeliveredSeq: meta.lastDeliveredSeq,
+        }),
       );
     } catch (err) {
       this.logger.warn(
-        `Replay handoff failed: ${err instanceof Error ? err.name : 'unknown error'}`,
+        `Replay handoff failed: ${err instanceof Error ? err.name : "unknown error"}`,
       );
-      socket.close(1011, 'replay-failed');
+      socket.close(1011, "replay-failed");
     }
   }
 
@@ -253,7 +282,7 @@ export class RealtimeService implements OnModuleDestroy {
     to: number,
   ): Promise<void> {
     if (from >= to || socket.readyState !== WebSocket.OPEN) return;
-    const batchSize = this.config.get<number>('WS_REPLAY_BATCH') as number;
+    const batchSize = this.config.get<number>("WS_REPLAY_BATCH") as number;
     let cursor = from;
     while (cursor < to) {
       const upper = Math.min(cursor + batchSize, to);
@@ -265,13 +294,18 @@ export class RealtimeService implements OnModuleDestroy {
       let expectedSeq = cursor + 1;
       for (const ball of balls) {
         if (ball.seq <= meta.lastDeliveredSeq) continue;
-        if (ball.seq !== expectedSeq || ball.seq !== meta.lastDeliveredSeq + 1) {
+        if (
+          ball.seq !== expectedSeq ||
+          ball.seq !== meta.lastDeliveredSeq + 1
+        ) {
           throw new Error(`Replay sequence gap at ${expectedSeq}`);
         }
         const payload = JSON.stringify({
-          type: 'ball',
+          type: "ball",
           matchId,
           seq: ball.seq,
+          cycle: ball.cycle,
+          innings: ball.innings,
           commitTs: commitTimestamp(ball),
           ball: {
             seq: ball.seq,
@@ -322,17 +356,17 @@ export class RealtimeService implements OnModuleDestroy {
       return;
     }
 
-    const isBall = payload.type === 'ball';
+    const isBall = payload.type === "ball";
     for (const [socket, meta] of this.sockets.entries()) {
       if (meta.matchId !== matchId) continue;
       if (isBall) {
         const seq = payload.seq;
-        if (meta.mode === 'replay') {
+        if (meta.mode === "replay") {
           // Buffer for later, in seq order, bounded.
           if (seq > meta.lastDeliveredSeq) {
             meta.buffer.set(seq, message);
             if (meta.buffer.size > 500) {
-              socket.close(1013, 'buffer-overflow-retry');
+              socket.close(1013, "buffer-overflow-retry");
               this.sockets.delete(socket);
             }
           }
@@ -343,7 +377,7 @@ export class RealtimeService implements OnModuleDestroy {
         if (meta.reconciling || seq > meta.lastDeliveredSeq + 1) {
           meta.buffer.set(seq, message);
           if (meta.buffer.size > 500) {
-            socket.close(1013, 'buffer-overflow-retry');
+            socket.close(1013, "buffer-overflow-retry");
             this.sockets.delete(socket);
             continue;
           }
@@ -371,7 +405,9 @@ export class RealtimeService implements OnModuleDestroy {
   ): Promise<void> {
     try {
       while (meta.buffer.size > 0 && socket.readyState === WebSocket.OPEN) {
-        const [seq, message] = [...meta.buffer.entries()].sort((a, b) => a[0] - b[0])[0];
+        const [seq, message] = [...meta.buffer.entries()].sort(
+          (a, b) => a[0] - b[0],
+        )[0];
         if (seq <= meta.lastDeliveredSeq) {
           meta.buffer.delete(seq);
           continue;
@@ -397,9 +433,9 @@ export class RealtimeService implements OnModuleDestroy {
       }
     } catch (err) {
       this.logger.warn(
-        `Gap fill failed: ${err instanceof Error ? err.name : 'unknown error'}`,
+        `Gap fill failed: ${err instanceof Error ? err.name : "unknown error"}`,
       );
-      socket.close(1013, 'gap-fill-failed-retry');
+      socket.close(1013, "gap-fill-failed-retry");
     } finally {
       meta.reconciling = false;
       if (meta.buffer.size > 0 && socket.readyState === WebSocket.OPEN) {
@@ -413,7 +449,10 @@ export class RealtimeService implements OnModuleDestroy {
   }
 
   private async reconcileAll(): Promise<void> {
-    const byMatch = new Map<string, { socket: WebSocket; meta: SocketMeta }[]>();
+    const byMatch = new Map<
+      string,
+      { socket: WebSocket; meta: SocketMeta }[]
+    >();
     for (const [socket, meta] of this.sockets.entries()) {
       if (!meta.matchId) continue;
       const list = byMatch.get(meta.matchId) ?? [];
@@ -426,7 +465,7 @@ export class RealtimeService implements OnModuleDestroy {
         const highWater = await this.readHighWater(matchId);
         targets = list.filter(
           ({ meta }) =>
-            meta.mode === 'live' &&
+            meta.mode === "live" &&
             !meta.reconciling &&
             meta.lastDeliveredSeq < highWater,
         );
@@ -436,7 +475,7 @@ export class RealtimeService implements OnModuleDestroy {
           Number.POSITIVE_INFINITY,
         );
         for (const { meta } of targets) meta.reconciling = true;
-        const batchSize = this.config.get<number>('WS_REPLAY_BATCH') as number;
+        const batchSize = this.config.get<number>("WS_REPLAY_BATCH") as number;
         let cursor = earliest;
         while (cursor < highWater) {
           const upper = Math.min(cursor + batchSize, highWater);
@@ -452,14 +491,18 @@ export class RealtimeService implements OnModuleDestroy {
             for (const { socket, meta } of targets) {
               if (ball.seq <= meta.lastDeliveredSeq) continue;
               if (ball.seq !== meta.lastDeliveredSeq + 1) {
-                throw new Error(`Reconciliation sequence gap at ${meta.lastDeliveredSeq + 1}`);
+                throw new Error(
+                  `Reconciliation sequence gap at ${meta.lastDeliveredSeq + 1}`,
+                );
               }
               if (socket.readyState !== WebSocket.OPEN) continue;
               socket.send(
                 JSON.stringify({
-                  type: 'ball',
+                  type: "ball",
                   matchId,
                   seq: ball.seq,
+                  cycle: ball.cycle,
+                  innings: ball.innings,
                   commitTs: commitTimestamp(ball),
                   ball: {
                     seq: ball.seq,
@@ -491,12 +534,12 @@ export class RealtimeService implements OnModuleDestroy {
         }
       } catch (err) {
         this.logger.warn(
-          `Mongo reconciliation failed: ${err instanceof Error ? err.name : 'unknown error'}`,
+          `Mongo reconciliation failed: ${err instanceof Error ? err.name : "unknown error"}`,
         );
         for (const { socket, meta } of targets) {
           meta.reconciling = false;
           if (socket.readyState === WebSocket.OPEN) {
-            socket.close(1013, 'reconciliation-failed-retry');
+            socket.close(1013, "reconciliation-failed-retry");
           }
         }
       }

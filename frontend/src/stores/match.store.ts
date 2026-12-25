@@ -36,6 +36,12 @@ interface MatchState {
 
 function updateSnapshot(match: MatchSnapshot | null, delivery: Delivery): MatchSnapshot | null {
   if (!match) return match;
+  const isOlderInnings =
+    delivery.cycle < match.cycle ||
+    (delivery.cycle === match.cycle && delivery.innings < match.innings);
+  if (isOlderInnings) {
+    return { ...match, lastSeq: Math.max(match.lastSeq, delivery.seq) };
+  }
   const score = delivery.scoreAfterDelivery;
   if (!score) return { ...match, lastSeq: Math.max(match.lastSeq, delivery.seq) };
   const runs = typeof score.runs === "number" ? score.runs : match.runs;
@@ -44,6 +50,8 @@ function updateSnapshot(match: MatchSnapshot | null, delivery: Delivery): MatchS
   const overs = Math.floor(legalBalls / 6) + (legalBalls % 6) / 10;
   return {
     ...match,
+    cycle: delivery.cycle,
+    innings: delivery.innings,
     runs,
     wickets,
     legalBalls,
@@ -59,8 +67,6 @@ function updateSnapshot(match: MatchSnapshot | null, delivery: Delivery): MatchS
         : match.currentBatters,
     currentBowler:
       typeof score.currentBowler === "string" ? score.currentBowler : match.currentBowler,
-    innings: typeof score.innings === "number" ? score.innings : match.innings,
-    cycle: typeof score.cycle === "number" ? score.cycle : match.cycle,
     over: typeof score.over === "number" ? score.over : match.over,
     status: typeof score.status === "string" ? score.status : match.status,
     lastSeq: Math.max(match.lastSeq, delivery.seq),

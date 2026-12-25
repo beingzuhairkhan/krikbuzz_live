@@ -1,10 +1,15 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { Queue, Worker, JobsOptions } from 'bullmq';
-import Redis from 'ioredis';
-import { CommentaryService } from '../ai/commentary.service';
-import { InningsSummaryService } from '../ai/innings-summary.service';
-import { queueDepth } from '../observability/metrics';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Queue, Worker, JobsOptions } from "bullmq";
+import Redis from "ioredis";
+import { CommentaryService } from "../ai/commentary.service";
+import { InningsSummaryService } from "../ai/innings-summary.service";
+import { queueDepth } from "../observability/metrics";
 
 export interface CommentaryJobData {
   matchId: string;
@@ -35,35 +40,38 @@ export class QueuesService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     const connection = this.createConnection();
-    this.commentaryQueue = new Queue<CommentaryJobData>('commentary', { connection });
-    this.summaryQueue = new Queue<InningsSummaryJobData>('innings-summary', {
+    this.commentaryQueue = new Queue<CommentaryJobData>("commentary", {
+      connection,
+    });
+    this.summaryQueue = new Queue<InningsSummaryJobData>("innings-summary", {
       connection: this.createConnection(),
     });
 
+    const workerMode = this.config.get<string>("WORKER_MODE") ?? "auto";
     const enableWorker =
-      (process.env.WORKER_MODE === 'true') ||
-      (process.env.WORKER_MODE === undefined &&
-        this.config.get('NODE_ENV') === 'development');
+      workerMode === "true" ||
+      (workerMode === "auto" && this.config.get("NODE_ENV") !== "test");
 
     if (enableWorker) {
       this.worker = new Worker<CommentaryJobData>(
-        'commentary',
+        "commentary",
         async (job) => {
-          await this.commentary.generateForDelivery(job.data.matchId, job.data.seq);
+          await this.commentary.generateForDelivery(
+            job.data.matchId,
+            job.data.seq,
+          );
         },
         {
           connection: this.createConnection(),
-          concurrency: this.config.get<number>('AI_CONCURRENCY') as number,
+          concurrency: this.config.get<number>("AI_CONCURRENCY") as number,
           limiter: { max: 20, duration: 1000 },
         },
       );
-      this.worker.on('failed', (_job, err) => {
-        this.logger.warn(
-          `Commentary job failed: ${err.name}`,
-        );
+      this.worker.on("failed", (_job, err) => {
+        this.logger.warn(`Commentary job failed: ${err.name}`);
       });
       this.summaryWorker = new Worker<InningsSummaryJobData>(
-        'innings-summary',
+        "innings-summary",
         async (job) => {
           await this.summaries.generate(
             job.data.matchId,
@@ -76,12 +84,10 @@ export class QueuesService implements OnModuleInit, OnModuleDestroy {
           concurrency: 2,
         },
       );
-      this.summaryWorker.on('failed', (_job, err) => {
-        this.logger.warn(
-          `Innings summary job failed: ${err.name}`,
-        );
+      this.summaryWorker.on("failed", (_job, err) => {
+        this.logger.warn(`Innings summary job failed: ${err.name}`);
       });
-      this.logger.log('Commentary BullMQ worker started');
+      this.logger.log("Commentary BullMQ worker started");
     }
 
     this.metricsTimer = setInterval(() => void this.refreshQueueDepth(), 5000);
@@ -90,9 +96,12 @@ export class QueuesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private createConnection(): Redis {
-    const connection = new Redis(this.config.get<string>('REDIS_URL') as string, {
-      maxRetriesPerRequest: null,
-    });
+    const connection = new Redis(
+      this.config.get<string>("REDIS_URL") as string,
+      {
+        maxRetriesPerRequest: null,
+      },
+    );
     this.connections.push(connection);
     return connection;
   }
@@ -105,26 +114,24 @@ export class QueuesService implements OnModuleInit, OnModuleDestroy {
       this.commentaryQueue?.close(),
       this.summaryQueue?.close(),
     ]);
-    await Promise.allSettled(this.connections.map((connection) => connection.quit()));
+    await Promise.allSettled(
+      this.connections.map((connection) => connection.quit()),
+    );
   }
 
   async enqueueCommentary(matchId: string, seq: number): Promise<void> {
     if (!this.commentaryQueue) {
-      throw new Error('Commentary queue is not initialized');
+      throw new Error("Commentary queue is not initialized");
     }
     // Deterministic job ID to avoid duplicate commentary records on retries.
     const jobId = `commentary-${matchId}-${seq}`;
-    await this.commentaryQueue.add(
-      'generate',
-      { matchId, seq },
-      {
-        jobId,
-        attempts: 5,
-        backoff: { type: 'exponential', delay: 1000 },
-        removeOnComplete: 500,
-        removeOnFail: 200,
-      } as JobsOptions,
-    );
+    await this.commentaryQueue.add("generate", { matchId, seq }, {
+      jobId,
+      attempts: 5,
+      backoff: { type: "exponential", delay: 1000 },
+      removeOnComplete: 500,
+      removeOnFail: 200,
+    } as JobsOptions);
   }
 
   async enqueueInningsSummary(
@@ -133,15 +140,15 @@ export class QueuesService implements OnModuleInit, OnModuleDestroy {
     innings: number,
   ): Promise<void> {
     if (!this.summaryQueue) {
-      throw new Error('Innings summary queue is not initialized');
+      throw new Error("Innings summary queue is not initialized");
     }
     await this.summaryQueue.add(
-      'generate',
+      "generate",
       { matchId, cycle, innings },
       {
         jobId: `innings-summary-${matchId}-${cycle}-${innings}`,
         attempts: 5,
-        backoff: { type: 'exponential', delay: 1000 },
+        backoff: { type: "exponential", delay: 1000 },
         removeOnComplete: 500,
         removeOnFail: 200,
       },
@@ -152,14 +159,14 @@ export class QueuesService implements OnModuleInit, OnModuleDestroy {
     if (!this.commentaryQueue || !this.summaryQueue) return;
     try {
       const [commentary, summaries] = await Promise.all([
-        this.commentaryQueue.getJobCounts('waiting'),
-        this.summaryQueue.getJobCounts('waiting'),
+        this.commentaryQueue.getJobCounts("waiting"),
+        this.summaryQueue.getJobCounts("waiting"),
       ]);
-      queueDepth.set({ queue: 'commentary' }, commentary.waiting ?? 0);
-      queueDepth.set({ queue: 'innings-summary' }, summaries.waiting ?? 0);
+      queueDepth.set({ queue: "commentary" }, commentary.waiting ?? 0);
+      queueDepth.set({ queue: "innings-summary" }, summaries.waiting ?? 0);
     } catch (error) {
       this.logger.warn(
-        `Queue depth metrics failed: ${error instanceof Error ? error.name : 'unknown error'}`,
+        `Queue depth metrics failed: ${error instanceof Error ? error.name : "unknown error"}`,
       );
     }
   }
