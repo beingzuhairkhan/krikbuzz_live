@@ -8,9 +8,12 @@ import { ApiTags } from "@nestjs/swagger";
 import { InjectConnection } from "@nestjs/mongoose";
 import { Connection } from "mongoose";
 import { Inject } from "@nestjs/common";
+import { InjectModel } from "@nestjs/mongoose";
+import { Model } from "mongoose";
 import Redis from "ioredis";
 import { REDIS_PRIMARY } from "../redis/redis.module";
 import { simulatorRuntime } from "../observability/metrics";
+import { Delivery, DeliveryDocument } from "../database/schemas";
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -37,10 +40,12 @@ export class HealthController {
   constructor(
     @InjectConnection() private readonly mongo: Connection,
     @Inject(REDIS_PRIMARY) private readonly redis: Redis,
+    @InjectModel(Delivery.name)
+    private readonly deliveries: Model<DeliveryDocument>,
   ) {}
 
   @Get()
-  status(): {
+  async status(): Promise<{
     status: string;
     buildSha: string;
     simulator: {
@@ -49,7 +54,21 @@ export class HealthController {
       lastTickAt: string | null;
       lastTickError: string | null;
     };
-  } {
+  }> {
+    let lastBallAt = simulatorRuntime.lastBallAt;
+    try {
+      const last = await this.deliveries
+        .findOne({ matchId: "demo" })
+        .sort({ seq: -1 })
+        .select({ commitTs: 1 })
+        .lean()
+        .exec();
+      if (typeof last?.commitTs === "number") lastBallAt = last.commitTs;
+    } catch {
+      // Keep the process-local timestamp if Mongo is unavailable; readiness reports the outage.
+    }
+    const activelyAdvancing =
+      lastBallAt !== null && Date.now() - lastBallAt < 10_000;
     const iso = (value: number | null) =>
       value === null ? null : new Date(value).toISOString();
     return {
@@ -57,10 +76,14 @@ export class HealthController {
       buildSha:
         process.env.RENDER_GIT_COMMIT || process.env.GITHUB_SHA || "unknown",
       simulator: {
-        running: simulatorRuntime.running,
-        lastBallAt: iso(simulatorRuntime.lastBallAt),
-        lastTickAt: iso(simulatorRuntime.lastTickAt),
-        lastTickError: simulatorRuntime.lastTickError,
+        running: simulatorRuntime.running && activelyAdvancing,
+        lastBallAt: iso(lastBallAt),
+        lastTickAt: activelyAdvancing
+          ? iso(lastBallAt)
+          : iso(simulatorRuntime.lastTickAt),
+        lastTickError: activelyAdvancing
+          ? null
+          : simulatorRuntime.lastTickError,
       },
     };
   }
