@@ -43,7 +43,7 @@ export class GeminiProvider implements AiProvider {
         lastError = error;
         const status = (error as { status?: number }).status;
         const code = status
-          ? String(status)
+          ? `${status}${(error as { reason?: string }).reason ? `_${(error as { reason?: string }).reason}` : ""}`
           : (error as Error)?.name === "AbortError"
             ? "timeout"
             : "network";
@@ -90,11 +90,20 @@ export class GeminiProvider implements AiProvider {
       });
       if (!res.ok) {
         const retryAfter = res.headers.get("retry-after");
+        const payload = (await res.json().catch(() => null)) as
+          | { error?: { code?: string; type?: string; status?: string } }
+          | null;
+        const reason =
+          payload?.error?.code ??
+          payload?.error?.status ??
+          payload?.error?.type;
         const err = new Error(`gemini http ${res.status}`) as Error & {
           status?: number;
           retryAfter?: number;
+          reason?: string;
         };
         err.status = res.status;
+        if (reason) err.reason = reason.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40);
         if (retryAfter) err.retryAfter = parseInt(retryAfter, 10);
         throw err;
       }

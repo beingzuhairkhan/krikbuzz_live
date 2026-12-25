@@ -148,8 +148,9 @@ export class AiRouterService implements OnModuleDestroy {
             );
             attempt += 1;
             const status = (err as { status?: number }).status;
+            const reason = (err as { reason?: string }).reason;
             const code = status
-              ? String(status)
+              ? `${status}${reason ? `_${reason}` : ""}`
               : (err as Error)?.name === "AbortError"
                 ? "timeout"
                 : err instanceof Error &&
@@ -162,10 +163,21 @@ export class AiRouterService implements OnModuleDestroy {
             );
             const isPermanent = status === 401 || status === 403;
             this.recordFailure(provider.name);
+            const retryAfter = (err as { retryAfter?: number }).retryAfter;
+            if (
+              status === 429 &&
+              attempt === 1 &&
+              retryAfter !== undefined &&
+              retryAfter > 0 &&
+              retryAfter <= 1 &&
+              deadline - Date.now() > retryAfter * 1000 + 200
+            ) {
+              await this.sleep(retryAfter * 1000);
+              continue;
+            }
             if (isPermanent || status === 429 || (status && status < 500))
               break; // provider/model errors are not helped by a retry
             if (attempt > this.maxRetries) break;
-            const retryAfter = (err as { retryAfter?: number }).retryAfter;
             const backoff = Math.min(
               retryAfter
                 ? retryAfter * 1000

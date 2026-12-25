@@ -227,10 +227,9 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     void this.safeTick();
     this.tickTimer = setInterval(
       () => void this.safeTick(),
-      // Mongo transactions may outlast the configured cadence. A 1s poll keeps
-      // the next tick ready immediately after a slow commit instead of making
-      // it wait for the next 2s timer boundary (which doubles observed gaps).
-      Math.max(500, Math.min(interval, 1000)),
+      // Mongo transactions can take over a second. Poll at 500ms so the next
+      // tick starts promptly after the active transaction releases its slot.
+      Math.min(interval, 500),
     );
     this.tickTimer.unref();
     this.logger.log("Simulator tick interval started");
