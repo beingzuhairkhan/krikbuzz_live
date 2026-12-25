@@ -11,7 +11,7 @@ A live cricket match centre for ball-by-ball scores, predictions, chat, commenta
 ## Demo and admin access
 
 - Evaluator fan: `demo.fan@krikbuzz.live` / `KrikbuzzDemo2026!` (fan role; can predict, chat and ask questions).
-- Admin email: `zuhair@gmail.com`. Its password is managed privately with `ADMIN_BOOTSTRAP_PASSWORD` on the API host and is not published here.
+- Evaluator admin: `zuhair@gmail.com` / `123456789` (admin role).
 
 ## Tech stack
 
