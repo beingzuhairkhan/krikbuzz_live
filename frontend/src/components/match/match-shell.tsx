@@ -27,6 +27,8 @@ export function MatchShell({ matchId, children }: { matchId: string; children: R
   useMatchSocket(matchId);
   const pathname = usePathname();
   const match = useMatchStore((state) => state.match);
+  const activeMatchId = useMatchStore((state) => state.matchId);
+  const connection = useMatchStore((state) => state.connection);
   const loadError = useMatchStore((state) => state.loadError);
   const query = useQuery({
     queryKey: ["match", matchId],
@@ -36,7 +38,12 @@ export function MatchShell({ matchId, children }: { matchId: string; children: R
 
   if (
     (!snapshot || snapshot.publicId !== matchId) &&
-    (query.isError || loadError || !query.isPending)
+    (
+      query.isError ||
+      loadError ||
+      (activeMatchId === matchId && connection === "offline") ||
+      !query.isPending
+    )
   ) {
     return (
       <main className="match-page">

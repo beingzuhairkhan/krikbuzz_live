@@ -7,6 +7,10 @@ import { api } from "@/lib/api/client";
 const matchLoadError = vi.hoisted(() => ({
   current: null as { status: number; message: string } | null,
 }));
+const matchConnection = vi.hoisted(() => ({
+  matchId: "missing",
+  status: "offline" as "offline" | "connecting",
+}));
 
 vi.mock("@/hooks/useMatchSocket", () => ({ useMatchSocket: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/match/missing" }));
@@ -17,12 +21,24 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("@/stores/match.store", () => ({
   useMatchStore: (
-    selector: (state: { match: null; loadError: typeof matchLoadError.current }) => unknown,
-  ) => selector({ match: null, loadError: matchLoadError.current }),
+    selector: (state: {
+      match: null;
+      matchId: string;
+      connection: "offline" | "connecting";
+      loadError: typeof matchLoadError.current;
+    }) => unknown,
+  ) =>
+    selector({
+      match: null,
+      matchId: matchConnection.matchId,
+      connection: matchConnection.status,
+      loadError: matchLoadError.current,
+    }),
 }));
 
 afterEach(() => {
   matchLoadError.current = null;
+  matchConnection.status = "offline";
   cleanup();
   vi.restoreAllMocks();
 });
@@ -48,6 +64,7 @@ describe("MatchShell", () => {
   });
 
   it("identifies a 404 as a missing match", async () => {
+    matchConnection.status = "connecting";
     vi.spyOn(api, "match").mockRejectedValue(
       Object.assign(new Error("Match not found"), { status: 404 }),
     );
