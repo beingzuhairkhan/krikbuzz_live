@@ -33,7 +33,7 @@ import {
   DismissalKind,
   ExtraKind,
 } from "../scoring/scoring.engine";
-import { simulatorHeartbeat } from "../observability/metrics";
+import { simulatorHeartbeat, simulatorRuntime } from "../observability/metrics";
 import { PredictionsService } from "../predictions/predictions.service";
 import { OutboxService } from "../outbox/outbox.service";
 import { fallbackCommentaryText } from "../ai/commentary.util";
@@ -173,9 +173,11 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SimulatorService.name);
   private readonly instanceId = randomUUID();
   private tickTimer: NodeJS.Timeout | null = null;
-  private startTimer: NodeJS.Timeout | null = null;
+  private watchdogTimer: NodeJS.Timeout | null = null;
   private activeTick: Promise<void> | null = null;
   private shuttingDown = false;
+  private readonly startedAt = Date.now();
+  private lastWatchdogRestartAt = 0;
   private readonly seed: number;
 
   constructor(
@@ -194,31 +196,38 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     private readonly predictions: PredictionsService,
     private readonly outboxPublisher: OutboxService,
   ) {
-    this.seed = this.config.get<number>("SIMULATOR_SEED") as number;
+    const configuredSeed = this.config.get<number>("SIMULATOR_SEED") ?? 1;
+    this.seed = Number.isFinite(configuredSeed) ? configuredSeed : 1;
   }
 
   onModuleInit(): void {
     if (this.config.get<boolean>("SIMULATOR_ENABLED") === false) {
       this.logger.log("Simulator disabled by configuration");
+      simulatorRuntime.running = false;
       return;
     }
     const interval = this.config.get<number>("SIMULATOR_INTERVAL_MS") ?? 1000;
-    // Delay first tick so Mongo/Redis connections settle and leases can be acquired.
-    this.startTimer = setTimeout(() => this.startTicking(interval), 2000);
-    this.startTimer.unref();
+    simulatorRuntime.running = true;
+    void this.loadLastBallTimestamp();
+    this.startTicking(interval);
+    this.watchdogTimer = setInterval(() => this.watchdog(interval), 2000);
+    this.watchdogTimer.unref();
   }
 
   async onModuleDestroy(): Promise<void> {
     this.shuttingDown = true;
-    if (this.startTimer) clearTimeout(this.startTimer);
     if (this.tickTimer) clearInterval(this.tickTimer);
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     await this.activeTick;
+    simulatorRuntime.running = false;
   }
 
   private startTicking(interval: number): void {
+    if (this.tickTimer) clearInterval(this.tickTimer);
+    void this.safeTick();
     this.tickTimer = setInterval(
       () => void this.safeTick(),
-      Math.min(interval, 1000),
+      Math.max(500, Math.min(interval, 3000)),
     );
     this.tickTimer.unref();
     this.logger.log("Simulator tick interval started");
@@ -226,16 +235,68 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
 
   private async safeTick(): Promise<void> {
     if (this.shuttingDown || this.activeTick) return;
-    this.activeTick = this.tick().catch((err: unknown) => {
-      this.logger.warn(
-        `Simulator tick failed: ${err instanceof Error ? err.name : "unknown error"}`,
+    let timeout: NodeJS.Timeout | undefined;
+    const work = this.tick();
+    const deadline = new Promise<never>((_, reject) => {
+      timeout = setTimeout(
+        () => reject(new Error("Simulator tick exceeded 8 second watchdog")),
+        8000,
       );
     });
+    this.activeTick = Promise.race([work, deadline])
+      .then(() => {
+        simulatorRuntime.lastTickAt = Date.now();
+        simulatorRuntime.lastTickError = null;
+      })
+      .catch((err: unknown) => {
+        const message =
+          err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        simulatorRuntime.lastTickError = message;
+        this.logger.error(err instanceof Error ? err.stack : message);
+      })
+      .finally(() => {
+        if (timeout) clearTimeout(timeout);
+      });
     try {
       await this.activeTick;
     } finally {
       this.activeTick = null;
     }
+  }
+
+  private async loadLastBallTimestamp(): Promise<void> {
+    try {
+      const last = await this.deliveries
+        .findOne({ matchId: DEMO_PUBLIC_ID })
+        .sort({ seq: -1 })
+        .select({ commitTs: 1 })
+        .lean()
+        .exec();
+      if (typeof last?.commitTs === "number") {
+        simulatorRuntime.lastBallAt = Math.max(
+          simulatorRuntime.lastBallAt ?? 0,
+          last.commitTs,
+        );
+      }
+    } catch (error) {
+      simulatorRuntime.lastTickError =
+        error instanceof Error
+          ? `${error.name}: ${error.message}`
+          : String(error);
+    }
+  }
+
+  private watchdog(interval: number): void {
+    if (this.shuttingDown || !simulatorRuntime.running) return;
+    const now = Date.now();
+    const baseline = simulatorRuntime.lastBallAt ?? this.startedAt;
+    if (now - baseline < 10_000 || now - this.lastWatchdogRestartAt < 10_000)
+      return;
+    this.lastWatchdogRestartAt = now;
+    const message = `No committed ball for ${Math.floor((now - baseline) / 1000)} seconds; restarting simulator timer`;
+    simulatorRuntime.lastTickError = message;
+    this.logger.error(message);
+    this.startTicking(interval);
   }
 
   async tick(): Promise<void> {
@@ -322,7 +383,13 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       );
       if (!("seq" in result)) return result;
 
-      await this.outboxPublisher.publishPending();
+      simulatorRuntime.lastBallAt = result.commitTs;
+      simulatorRuntime.lastTickAt = Date.now();
+      simulatorRuntime.lastTickError = null;
+      simulatorHeartbeat.set(Math.floor(Date.now() / 1000));
+      void this.outboxPublisher.publishPending().catch((error: unknown) => {
+        this.logger.error(error instanceof Error ? error.stack : String(error));
+      });
       return result;
     } catch (error) {
       if (error instanceof SimulatorLeaseConflict) {
@@ -410,7 +477,11 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             extra,
             extraRuns,
             legal: delivery.legal,
-            wicket: (delivery.wicket as { playerOut: string; kind: DismissalKind } | null) ?? null,
+            wicket:
+              (delivery.wicket as {
+                playerOut: string;
+                kind: DismissalKind;
+              } | null) ?? null,
           },
           batter,
           delivery.bowlerId,
@@ -428,7 +499,8 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
         `Demo match has no active batter or bowler for innings ${match.innings}`,
       );
     }
-    const rng = seededRandom(this.seed + match.lastSeq);
+    const cycleSeed = this.seed + match.cycle * 1_000_003;
+    const rng = seededRandom(cycleSeed + match.lastSeq);
     const roll = rollDelivery(rng, striker);
     const commitTs = Date.now();
 
@@ -726,7 +798,6 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
         throw new Error("Simulator lease fencing token was superseded");
     }
 
-    simulatorHeartbeat.set(Math.floor(Date.now() / 1000));
     return { seq: newSeq, delivery: deliveryDoc[0], commitTs };
   }
 
@@ -754,9 +825,8 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     ownerId: string,
     session: ClientSession,
   ): Promise<number | null> {
-    const leaseSeconds = this.config.get<number>(
-      "SIMULATOR_LEASE_SECONDS",
-    ) as number;
+    const leaseSeconds =
+      this.config.get<number>("SIMULATOR_LEASE_SECONDS") ?? 15;
     const now = new Date();
     const expiresAt = new Date(now.getTime() + leaseSeconds * 1000);
     try {
@@ -764,7 +834,12 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
         .findOneAndUpdate(
           {
             matchId: publicId,
-            $or: [{ owner: ownerId }, { expiresAt: { $lte: now } }],
+            $or: [
+              { owner: ownerId },
+              { expiresAt: { $lte: now } },
+              { expiresAt: { $exists: false } },
+              { expiresAt: null },
+            ],
           },
           {
             $set: { owner: ownerId, expiresAt },

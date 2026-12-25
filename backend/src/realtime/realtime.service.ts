@@ -6,7 +6,7 @@ import Redis from "ioredis";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import { ConfigService } from "@nestjs/config";
-import { REDIS_SUBSCRIBER } from "../redis/redis.module";
+import { REDIS_PRIMARY, REDIS_SUBSCRIBER } from "../redis/redis.module";
 import {
   Delivery,
   DeliveryDocument,
@@ -57,6 +57,7 @@ export class RealtimeService implements OnModuleDestroy {
   private subscribedChannels = new Set<string>();
 
   constructor(
+    @Inject(REDIS_PRIMARY) private readonly redis: Redis,
     @Inject(REDIS_SUBSCRIBER) private readonly redisSub: Redis,
     private readonly config: ConfigService,
     @InjectModel(Match.name) private readonly matches: Model<MatchDocument>,
@@ -286,44 +287,65 @@ export class RealtimeService implements OnModuleDestroy {
     let cursor = from;
     while (cursor < to) {
       const upper = Math.min(cursor + batchSize, to);
-      const balls = await this.deliveries
-        .find({ matchId, seq: { $gt: cursor, $lte: upper } })
-        .sort({ seq: 1 })
-        .lean()
-        .exec();
+      const seqs = Array.from(
+        { length: upper - cursor },
+        (_, index) => cursor + index + 1,
+      );
+      const cached = await this.redis.mget(
+        ...seqs.map((seq) => `ball:${matchId}:seq:${seq}`),
+      );
+      const missing = seqs.filter((_, index) => cached[index] === null);
+      const rows = missing.length
+        ? await this.deliveries
+            .find({ matchId, seq: { $in: missing } })
+            .sort({ seq: 1 })
+            .lean()
+            .exec()
+        : [];
+      const bySeq = new Map(rows.map((ball) => [ball.seq, ball]));
       let expectedSeq = cursor + 1;
-      for (const ball of balls) {
-        if (ball.seq <= meta.lastDeliveredSeq) continue;
-        if (
-          ball.seq !== expectedSeq ||
-          ball.seq !== meta.lastDeliveredSeq + 1
-        ) {
+      for (let index = 0; index < seqs.length; index += 1) {
+        const seq = seqs[index];
+        const cachePayload = cached[index];
+        const stored = bySeq.get(seq);
+        const cachedBall = cachePayload
+          ? (JSON.parse(cachePayload) as BallPayload)
+          : null;
+        if (!stored && !cachedBall)
+          throw new Error(`Replay sequence gap at ${seq}`);
+        const ballSeq = stored?.seq ?? cachedBall?.seq;
+        if (ballSeq !== seq)
+          throw new Error(`Replay sequence mismatch at ${seq}`);
+        if (seq <= meta.lastDeliveredSeq) continue;
+        if (seq !== expectedSeq || seq !== meta.lastDeliveredSeq + 1) {
           throw new Error(`Replay sequence gap at ${expectedSeq}`);
         }
-        const payload = JSON.stringify({
-          type: "ball",
-          matchId,
-          seq: ball.seq,
-          cycle: ball.cycle,
-          innings: ball.innings,
-          commitTs: commitTimestamp(ball),
-          ball: {
-            seq: ball.seq,
-            over: ball.over,
-            ballInOver: ball.ballInOver,
-            batterId: ball.batterId,
-            bowlerId: ball.bowlerId,
-            runsOffBat: ball.runsOffBat,
-            extras: ball.extras,
-            totalRuns: ball.totalRuns,
-            legal: ball.legal,
-            wicket: ball.wicket,
-          },
-          score: ball.scoreAfterDelivery ?? null,
-        });
+        const payload =
+          cachePayload ??
+          JSON.stringify({
+            type: "ball",
+            matchId,
+            seq,
+            cycle: stored?.cycle,
+            innings: stored?.innings,
+            commitTs: stored ? commitTimestamp(stored) : cachedBall?.commitTs,
+            ball: {
+              seq,
+              over: stored?.over,
+              ballInOver: stored?.ballInOver,
+              batterId: stored?.batterId,
+              bowlerId: stored?.bowlerId,
+              runsOffBat: stored?.runsOffBat,
+              extras: stored?.extras,
+              totalRuns: stored?.totalRuns,
+              legal: stored?.legal,
+              wicket: stored?.wicket,
+            },
+            score: stored?.scoreAfterDelivery ?? cachedBall?.score ?? null,
+          });
         if (socket.readyState !== WebSocket.OPEN) return;
         socket.send(payload);
-        meta.lastDeliveredSeq = ball.seq;
+        meta.lastDeliveredSeq = seq;
         expectedSeq += 1;
       }
       if (expectedSeq !== upper + 1) {

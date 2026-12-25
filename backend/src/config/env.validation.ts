@@ -36,7 +36,7 @@ export const envValidationSchema = Joi.object({
   GROQ_API_KEY: Joi.string().allow("").default(""),
   GROQ_MODEL: Joi.string().default("llama-3.1-8b-instant"),
   GEMINI_API_KEY: Joi.string().allow("").default(""),
-  GEMINI_MODEL: Joi.string().default("gemini-3.5-flash-lite"),
+  GEMINI_MODEL: Joi.string().default("gemini-2.5-flash-lite"),
 
   AI_TIMEOUT_MS: Joi.number().default(4000),
   AI_TOTAL_DEADLINE_MS: Joi.number().default(9000),

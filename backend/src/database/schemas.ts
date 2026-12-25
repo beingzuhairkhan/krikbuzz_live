@@ -228,6 +228,7 @@ export const IdempotencyRecordSchema =
   SchemaFactory.createForClass(IdempotencyRecord);
 
 export function registerIndexes(): void {
+  SimulatorLeaseSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   DeliverySchema.index({ matchId: 1, seq: 1 }, { unique: true });
   PredictionSchema.index(
     { matchId: 1, cycle: 1, innings: 1, over: 1, userId: 1 },

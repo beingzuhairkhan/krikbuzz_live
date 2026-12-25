@@ -5,6 +5,7 @@ import {
   AiCompletionRequest,
   AiCompletionResult,
 } from "./provider.interface";
+import { aiProviderErrors } from "../../observability/metrics";
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
@@ -28,6 +29,33 @@ export class GroqProvider implements AiProvider {
       this.config.get<string>("GROQ_MODEL") ||
       process.env.GROQ_MODEL ||
       "llama-3.1-8b-instant";
+    const models = [...new Set([model, "llama-3.1-8b-instant"])];
+    let lastError: unknown;
+    for (const candidate of models) {
+      try {
+        return await this.completeWithModel(req, apiKey, candidate);
+      } catch (error) {
+        lastError = error;
+        const status = (error as { status?: number }).status;
+        const code = status
+          ? String(status)
+          : (error as Error)?.name === "AbortError"
+            ? "timeout"
+            : "network";
+        aiProviderErrors.inc({ provider: this.name, code });
+        if (status === 401 || status === 403) throw error;
+        if (candidate === models[models.length - 1]) throw error;
+        this.logger.warn(`Groq model failed; retrying default model (${code})`);
+      }
+    }
+    throw lastError;
+  }
+
+  private async completeWithModel(
+    req: AiCompletionRequest,
+    apiKey: string,
+    model: string,
+  ): Promise<AiCompletionResult> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), req.timeoutMs);
     try {

@@ -30,6 +30,7 @@ export class CommentaryService {
       "You are a cricket commentator.",
       "Use ONLY the facts in the JSON below.",
       "Do NOT invent player names, runs, wickets, milestones, shot direction, weather, or crowd reactions.",
+      "Use a short score-only phrase such as Dot ball, Single, Double, Triple, Four, Six, Wide, No ball, Bye, Leg bye, or Wicket: <dismissal kind>.",
       "One short sentence, max 140 characters.",
       "Data:",
       text,

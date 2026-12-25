@@ -5,6 +5,7 @@ import {
   AiCompletionRequest,
   AiCompletionResult,
 } from "./provider.interface";
+import { aiProviderErrors } from "../../observability/metrics";
 
 @Injectable()
 export class GeminiProvider implements AiProvider {
@@ -27,7 +28,38 @@ export class GeminiProvider implements AiProvider {
     const model =
       this.config.get<string>("GEMINI_MODEL") ||
       process.env.GEMINI_MODEL ||
-      "gemini-3.5-flash-lite";
+      "gemini-2.5-flash-lite";
+    const models = [
+      ...new Set([model, "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"]),
+    ];
+    let lastError: unknown;
+    for (const candidate of models) {
+      try {
+        return await this.completeWithModel(req, apiKey, candidate);
+      } catch (error) {
+        lastError = error;
+        const status = (error as { status?: number }).status;
+        const code = status
+          ? String(status)
+          : (error as Error)?.name === "AbortError"
+            ? "timeout"
+            : "network";
+        aiProviderErrors.inc({ provider: this.name, code });
+        if (status === 401 || status === 403) throw error;
+        if (candidate === models[models.length - 1]) throw error;
+        this.logger.warn(
+          `Gemini model failed; retrying fallback model (${code})`,
+        );
+      }
+    }
+    throw lastError;
+  }
+
+  private async completeWithModel(
+    req: AiCompletionRequest,
+    apiKey: string,
+    model: string,
+  ): Promise<AiCompletionResult> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model,
     )}:generateContent`;

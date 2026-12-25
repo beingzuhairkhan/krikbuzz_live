@@ -12,8 +12,10 @@ import type {
 import { useAuthStore } from "@/stores/auth.store";
 
 const API_BASE = (
-  process.env.NEXT_PUBLIC_API_URL ??
-  (process.env.NODE_ENV === "production" ? "" : "http://localhost:3000")
+  process.env.NEXT_PUBLIC_API_URL?.trim() ||
+  (process.env.NODE_ENV === "production"
+    ? "https://krikbuzz-live-1-6pp9.onrender.com"
+    : "http://localhost:3000")
 )
   .trim()
   .replace(/\/+$/, "");

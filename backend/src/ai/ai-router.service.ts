@@ -1,15 +1,22 @@
-import { ConfigService } from '@nestjs/config';
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { AiCompletionRequest, AiCompletionResult } from './providers/provider.interface';
-import { GroqProvider } from './providers/groq.provider';
-import { GeminiProvider } from './providers/gemini.provider';
-import { aiLatency, aiFallbackTotal } from '../observability/metrics';
-import { unavailable } from '../common/errors/api.errors';
+import { ConfigService } from "@nestjs/config";
+import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import {
+  AiCompletionRequest,
+  AiCompletionResult,
+} from "./providers/provider.interface";
+import { GroqProvider } from "./providers/groq.provider";
+import { GeminiProvider } from "./providers/gemini.provider";
+import {
+  aiLatency,
+  aiFallbackTotal,
+  aiProviderErrors,
+} from "../observability/metrics";
+import { unavailable } from "../common/errors/api.errors";
 
 export class AiRouterFailureError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'AiRouterFailureError';
+    this.name = "AiRouterFailureError";
   }
 }
 
@@ -34,10 +41,12 @@ export class AiRouterService implements OnModuleDestroy {
     private readonly gemini: GeminiProvider,
     private readonly config: ConfigService,
   ) {
-    this.maxConcurrency = this.config.get<number>('AI_CONCURRENCY') as number;
-    this.requestTimeout = this.config.get<number>('AI_TIMEOUT_MS') as number;
-    this.totalDeadline = this.config.get<number>('AI_TOTAL_DEADLINE_MS') as number;
-    this.maxRetries = this.config.get<number>('AI_MAX_RETRIES') as number;
+    this.maxConcurrency = this.config.get<number>("AI_CONCURRENCY") as number;
+    this.requestTimeout = this.config.get<number>("AI_TIMEOUT_MS") as number;
+    this.totalDeadline = this.config.get<number>(
+      "AI_TOTAL_DEADLINE_MS",
+    ) as number;
+    this.maxRetries = this.config.get<number>("AI_MAX_RETRIES") as number;
   }
 
   onModuleDestroy(): void {
@@ -86,7 +95,7 @@ export class AiRouterService implements OnModuleDestroy {
 
   /** Runs a completion across providers with bounded retries, backoff, deadline. */
   async complete(
-    req: Omit<AiCompletionRequest, 'timeoutMs'> & {
+    req: Omit<AiCompletionRequest, "timeoutMs"> & {
       validate?: (text: string) => boolean;
     },
   ): Promise<AiCompletionResult> {
@@ -94,13 +103,19 @@ export class AiRouterService implements OnModuleDestroy {
     try {
       const deadline = Date.now() + this.totalDeadline;
       const { validate, ...completion } = req;
-      const providers = [this.groq, this.gemini].filter((p) => p.isConfigured());
+      const providers = [this.groq, this.gemini].filter((p) =>
+        p.isConfigured(),
+      );
       if (providers.length === 0) {
-        throw unavailable('No AI providers configured');
+        throw unavailable("No AI providers configured");
       }
-      for (let providerIndex = 0; providerIndex < providers.length; providerIndex += 1) {
+      for (
+        let providerIndex = 0;
+        providerIndex < providers.length;
+        providerIndex += 1
+      ) {
         const provider = providers[providerIndex];
-        const fallbackTarget = providers[providerIndex + 1]?.name ?? 'fallback';
+        const fallbackTarget = providers[providerIndex + 1]?.name ?? "fallback";
         if (this.circuitOpen(provider.name)) {
           aiFallbackTotal.inc({ from: provider.name, to: fallbackTarget });
           continue;
@@ -116,7 +131,9 @@ export class AiRouterService implements OnModuleDestroy {
               timeoutMs: Math.min(this.requestTimeout, remaining),
             });
             if (validate && !validate(result.text)) {
-              throw new Error(`${provider.name} returned invalid structured output`);
+              throw new Error(
+                `${provider.name} returned invalid structured output`,
+              );
             }
             this.recordSuccess(provider.name);
             aiLatency.observe(
@@ -131,13 +148,27 @@ export class AiRouterService implements OnModuleDestroy {
             );
             attempt += 1;
             const status = (err as { status?: number }).status;
+            const code = status
+              ? String(status)
+              : (err as Error)?.name === "AbortError"
+                ? "timeout"
+                : err instanceof Error &&
+                    err.message.includes("invalid structured output")
+                  ? "invalid_response"
+                  : "network";
+            aiProviderErrors.inc({ provider: provider.name, code });
+            this.logger.warn(
+              `AI provider failed: provider=${provider.name} code=${code}`,
+            );
             const isPermanent = status === 401 || status === 403;
             this.recordFailure(provider.name);
             if (isPermanent) break; // do not retry invalid credentials
             if (attempt > this.maxRetries) break;
             const retryAfter = (err as { retryAfter?: number }).retryAfter;
             const backoff = Math.min(
-              retryAfter ? retryAfter * 1000 : 250 * 2 ** attempt + Math.random() * 250,
+              retryAfter
+                ? retryAfter * 1000
+                : 250 * 2 ** attempt + Math.random() * 250,
               Math.max(200, deadline - Date.now()),
             );
             await this.sleep(backoff);
@@ -145,7 +176,7 @@ export class AiRouterService implements OnModuleDestroy {
         }
         aiFallbackTotal.inc({ from: provider.name, to: fallbackTarget });
       }
-      throw unavailable('AI providers unavailable');
+      throw unavailable("AI providers unavailable");
     } finally {
       release();
     }

@@ -23,7 +23,7 @@ export const appConfig = (): Env => {
     GROQ_API_KEY: process.env.GROQ_API_KEY || "",
     GROQ_MODEL: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
     GEMINI_API_KEY: process.env.GEMINI_API_KEY || "",
-    GEMINI_MODEL: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+    GEMINI_MODEL: process.env.GEMINI_MODEL || "gemini-2.5-flash-lite",
     AI_TIMEOUT_MS: parseInt(process.env.AI_TIMEOUT_MS || "4000", 10),
     AI_TOTAL_DEADLINE_MS: parseInt(
       process.env.AI_TOTAL_DEADLINE_MS || "9000",

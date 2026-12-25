@@ -126,7 +126,7 @@ export class ChatService {
         return result;
       },
     );
-    await this.outboxPublisher.publishPending();
+    void this.outboxPublisher.publishPending();
     return result;
   }
 

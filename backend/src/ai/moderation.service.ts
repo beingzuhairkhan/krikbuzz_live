@@ -50,22 +50,35 @@ export class ModerationService {
    * Returns verdict, or null when every AI provider failed (caller fails closed with 503).
    */
   async moderate(text: string): Promise<ModerationVerdict | null> {
+    const local = this.localModerate(text);
+    if (!local.allowed) return local;
+    let timeout: NodeJS.Timeout | undefined;
     try {
-      const result = await this.ai.complete({
-        system: SYSTEM_PROMPT,
-        user: text.slice(0, 500),
-        json: true,
-        maxTokens: 120,
-        validate: (raw) => this.isValidResponse(raw),
-      });
+      const result = await Promise.race([
+        this.ai.complete({
+          system: SYSTEM_PROMPT,
+          user: text.slice(0, 500),
+          json: true,
+          maxTokens: 120,
+          validate: (raw) => this.isValidResponse(raw),
+        }),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error("Moderation AI deadline exceeded")),
+            700,
+          );
+        }),
+      ]);
       const parsed = this.extractJson(result.text);
-      if (!this.isValidVerdict(parsed)) return this.localModerate(text);
+      if (!this.isValidVerdict(parsed)) return local;
       return parsed;
     } catch (err) {
       this.logger.warn(
         `Moderation unavailable: ${err instanceof Error ? err.name : "unknown error"}`,
       );
-      return this.localModerate(text);
+      return local;
+    } finally {
+      if (timeout) clearTimeout(timeout);
     }
   }
 
