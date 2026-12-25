@@ -1,0 +1,76 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, ChevronRight } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { ReactNode } from "react";
+import { api } from "@/lib/api/client";
+import { useMatchSocket } from "@/hooks/useMatchSocket";
+import { useMatchStore } from "@/stores/match.store";
+import { ErrorState, MatchSkeleton } from "@/components/ui/feedback";
+import { AskPanel } from "./ask-panel";
+import { LeaderboardPanel } from "./leaderboard-panel";
+import { LiveScoreboard } from "./live-scoreboard";
+import { PredictionPanel } from "./prediction-panel";
+
+const tabs = [
+  { label: "Live", suffix: "" },
+  { label: "Scorecard", suffix: "/scorecard" },
+  { label: "Predictions", suffix: "/predictions" },
+  { label: "Chat", suffix: "/chat" },
+  { label: "Ask", suffix: "/ask" },
+  { label: "Leaderboard", suffix: "/leaderboard" },
+];
+
+export function MatchShell({ matchId, children }: { matchId: string; children: ReactNode }) {
+  useMatchSocket(matchId);
+  const pathname = usePathname();
+  const match = useMatchStore((state) => state.match);
+  const query = useQuery({
+    queryKey: ["match", matchId],
+    queryFn: () => api.match(matchId),
+  });
+  const snapshot = match?.publicId === matchId ? match : query.data;
+
+  if (!snapshot && query.isPending) {
+    return <main className="match-page"><div className="breadcrumb"><Link href="/matches"><ArrowLeft size={14} /> Matches</Link><ChevronRight size={13} /> {matchId}</div><MatchSkeleton /></main>;
+  }
+  if (!snapshot) {
+    return (
+      <main className="match-page">
+        <div className="breadcrumb"><Link href="/matches"><ArrowLeft size={14} /> Matches</Link><ChevronRight size={13} /> {matchId}</div>
+        <ErrorState
+          title="Match unavailable"
+          message={query.error instanceof Error ? query.error.message : "The backend did not return this match."}
+          onRetry={() => void query.refetch()}
+        />
+      </main>
+    );
+  }
+
+  return (
+    <main className="match-page">
+      <div className="breadcrumb"><Link href="/matches"><ArrowLeft size={14} /> Matches</Link><ChevronRight size={13} /><span>{snapshot.teamA.short} vs {snapshot.teamB.short}</span></div>
+      <LiveScoreboard match={snapshot} />
+      <nav aria-label="Match sections" className="match-tabs">
+        {tabs.map((tab) => {
+          const href = `/match/${matchId}${tab.suffix}`;
+          const active = tab.suffix
+            ? pathname === href || pathname.startsWith(`${href}/`)
+            : pathname === `/match/${matchId}`;
+          return <Link aria-current={active ? "page" : undefined} className={active ? "active" : ""} href={href} key={tab.label}>{tab.label}</Link>;
+        })}
+      </nav>
+      <div className="match-content-grid">
+        <section className="match-primary-content">{children}</section>
+        <aside aria-label="Match fan tools" className="match-rail">
+          <PredictionPanel compact matchId={matchId} />
+          <LeaderboardPanel compact matchId={matchId} />
+          <AskPanel compact matchId={matchId} />
+          <div className="rail-footnote"><span className="data-dot" /> Powered by verified match events</div>
+        </aside>
+      </div>
+    </main>
+  );
+}

@@ -1,0 +1,218 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import {
+  Delivery,
+  DeliveryDocument,
+  InningsSummary,
+  InningsSummaryDocument,
+  OutboxEvent,
+  OutboxEventDocument,
+} from '../database/schemas';
+import { AiRouterService } from './ai-router.service';
+
+type Highlight = { title: string; detail: string };
+
+@Injectable()
+export class InningsSummaryService {
+  private readonly logger = new Logger(InningsSummaryService.name);
+
+  constructor(
+    @InjectModel(InningsSummary.name)
+    private readonly summaries: Model<InningsSummaryDocument>,
+    @InjectModel(Delivery.name) private readonly deliveries: Model<DeliveryDocument>,
+    @InjectModel(OutboxEvent.name)
+    private readonly outbox: Model<OutboxEventDocument>,
+    private readonly ai: AiRouterService,
+  ) {}
+
+  private computeHighlights(balls: DeliveryDocument[]): Highlight[] {
+    const totalRuns = balls.reduce((sum, ball) => sum + (ball.totalRuns ?? 0), 0);
+    const wickets = balls.filter((ball) => ball.wicket).length;
+    const extras = balls.reduce(
+      (sum, ball) =>
+        sum +
+        ball.extras.wide +
+        ball.extras.noball +
+        ball.extras.bye +
+        ball.extras.legbye,
+      0,
+    );
+    const fours = balls.filter((ball) => ball.runsOffBat === 4).length;
+    const sixes = balls.filter((ball) => ball.runsOffBat === 6).length;
+
+    return [
+      {
+        title: 'Innings total',
+        detail: `${totalRuns} runs from ${balls.length} deliveries with ${wickets} wickets.`,
+      },
+      {
+        title: 'Extras',
+        detail: `${extras} extra runs were recorded.`,
+      },
+      {
+        title: 'Boundaries',
+        detail: `${fours} fours and ${sixes} sixes were hit.`,
+      },
+    ];
+  }
+
+  private parseHighlights(raw: string): Highlight[] | null {
+    try {
+      const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
+      const value = JSON.parse(trimmed) as { highlights?: unknown };
+      if (!Array.isArray(value.highlights) || value.highlights.length !== 3) {
+        return null;
+      }
+      const highlights = value.highlights as Record<string, unknown>[];
+      if (
+        highlights.some(
+          (item) =>
+            typeof item.title !== 'string' ||
+            typeof item.detail !== 'string' ||
+            item.title.trim().length === 0 ||
+            item.title.length > 60 ||
+            item.detail.trim().length === 0 ||
+            item.detail.length > 160,
+        )
+      ) {
+        return null;
+      }
+      return highlights.map((item) => ({
+        title: (item.title as string).trim(),
+        detail: (item.detail as string).trim(),
+      }));
+    } catch {
+      return null;
+    }
+  }
+
+  private isGroundedSummary(raw: string, facts: Highlight[]): boolean {
+    const parsed = this.parseHighlights(raw);
+    if (!parsed) return false;
+    const factText = facts
+      .map((highlight) => `${highlight.title} ${highlight.detail}`)
+      .join(' ');
+    const allowedNumbers = new Set(
+      factText.match(/\d+(?:\.\d+)?/g) ?? [],
+    );
+    const allowedWords = new Set([
+      ...(factText.toLowerCase().match(/[\p{L}]+/gu) ?? []),
+      'the',
+      'is',
+      'are',
+      'were',
+      'was',
+      'from',
+      'with',
+      'and',
+      'of',
+      'in',
+      'recorded',
+      'total',
+      'runs',
+      'deliveries',
+      'wickets',
+      'extras',
+      'extra',
+      'boundaries',
+      'boundary',
+      'hit',
+      'scored',
+      'innings',
+    ]);
+
+    return parsed.every((highlight) => {
+      const text = `${highlight.title} ${highlight.detail}`;
+      const numbers = text.match(/\d+(?:\.\d+)?/g) ?? [];
+      if (numbers.some((number) => !allowedNumbers.has(number))) return false;
+      const words = text.toLowerCase().match(/[\p{L}]+/gu) ?? [];
+      return words.every((word) => allowedWords.has(word));
+    });
+  }
+
+  async generate(matchId: string, cycle: number, innings: number): Promise<void> {
+    const existing = await this.summaries
+      .findOne({ matchId, cycle, innings })
+      .lean()
+      .exec();
+    if (existing) return;
+
+    const balls = (await this.deliveries
+      .find({ matchId, cycle, innings })
+      .sort({ seq: 1 })
+      .lean()
+      .exec()) as DeliveryDocument[];
+    const fallback = this.computeHighlights(balls);
+
+    let highlights = fallback;
+    let source: 'ai' | 'fallback' = 'fallback';
+    try {
+      const result = await this.ai.complete({
+        system:
+          'Return exactly three short factual highlights as JSON. Use ONLY the facts supplied. ' +
+          'Do not add player names, events, or numbers.',
+        user: JSON.stringify({ highlights: fallback }),
+        json: true,
+        maxTokens: 250,
+        validate: (text) => this.isGroundedSummary(text, fallback),
+      });
+      const parsed = this.parseHighlights(result.text);
+      if (!parsed) throw new Error('AI summary failed structured validation');
+      highlights = parsed;
+      source = 'ai';
+    } catch {
+      highlights = fallback;
+    }
+
+    const session = await this.summaries.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const current = await this.summaries
+          .findOne({ matchId, cycle, innings })
+          .session(session)
+          .exec();
+        if (current) return;
+
+        await this.summaries.create(
+          [{ matchId, cycle, innings, highlights, source }],
+          { session },
+        );
+        await this.outbox.create(
+          [
+            {
+              eventId: `innings-summary:${matchId}:${cycle}:${innings}`,
+              matchId,
+              type: 'innings_summary',
+              seq: 0,
+              payload: {
+                type: 'innings_summary',
+                matchId,
+                cycle,
+                innings,
+                highlights,
+                source,
+              },
+            },
+          ],
+          { session },
+        );
+      });
+    } catch (error) {
+      const duplicate =
+        typeof error === 'object' &&
+        error !== null &&
+        (error as { code?: number }).code === 11000;
+      if (!duplicate) throw error;
+      const committed = await this.summaries
+        .findOne({ matchId, cycle, innings })
+        .lean()
+        .exec();
+      if (!committed) throw error;
+    } finally {
+      await session.endSession();
+    }
+
+    this.logger.log('Innings summary generated');
+  }
+}
