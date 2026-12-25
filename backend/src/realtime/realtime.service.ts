@@ -36,6 +36,7 @@ interface BallPayload {
   ball?: Record<string, unknown>;
   score?: Record<string, unknown>;
   commitTs?: number;
+  broadcastAt?: number;
 }
 
 function commitTimestamp(document: object): number | undefined {
@@ -242,9 +243,6 @@ export class RealtimeService implements OnModuleDestroy {
         socket.send(payload);
         meta.lastDeliveredSeq = seq;
         meta.buffer.delete(seq);
-        this.observeBroadcastLatency(
-          (JSON.parse(payload) as BallPayload).commitTs,
-        );
       }
 
       // 10. Switch to live mode.
@@ -411,8 +409,7 @@ export class RealtimeService implements OnModuleDestroy {
         }
         socket.send(message);
         meta.lastDeliveredSeq = seq;
-        const commitTs = (payload as { commitTs?: number }).commitTs;
-        this.observeBroadcastLatency(commitTs);
+        this.observeBroadcastLatency(payload.broadcastAt);
       } else {
         // Non-ball events (chat, commentary, leaderboard, innings_summary, match_cycle)
         socket.send(message);
@@ -541,7 +538,6 @@ export class RealtimeService implements OnModuleDestroy {
                   score: ball.scoreAfterDelivery ?? null,
                 }),
               );
-              this.observeBroadcastLatency(commitTimestamp(ball));
               meta.lastDeliveredSeq = ball.seq;
             }
           }

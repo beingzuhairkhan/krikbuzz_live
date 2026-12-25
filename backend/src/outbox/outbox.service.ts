@@ -73,7 +73,11 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
           ) {
             throw new Error(`Ball event ${ev.eventId} is missing commitTs`);
           }
-          const payload = JSON.stringify(ev.payload);
+          const payload = JSON.stringify(
+            ev.type === "ball"
+              ? { ...(ev.payload as Record<string, unknown>), broadcastAt: Date.now() }
+              : ev.payload,
+          );
           if (ev.type === "ball") {
             await this.redis.set(`ball:${ev.matchId}:seq:${ev.seq}`, payload);
             await this.redis.eval(
