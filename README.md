@@ -24,7 +24,7 @@ A live cricket match centre for ball-by-ball scores, predictions, chat, commenta
 | Area | Status | What it does / current limit |
 |---|---|---|
 | M1 Auth and contract | PASS | Fan signup/login, persisted session, admin role claims and guarded routes. |
-| M2 Simulator | PASS | Generates weighted deliveries and transactionally updates legal-ball score snapshots. Timing under sustained load is not claimed. |
+| M2 Simulator | PARTIAL | Generates weighted deliveries and transactionally updates legal-ball score snapshots; sustained <=3s cadence/load has not been proven. |
 | M3 Realtime | PARTIAL | WebSocket live delivery and ordered replay use Redis fanout and Mongo replay; 50-client and multi-instance load are not a production scale proof. |
 | M4 Predictions | PASS | Validates over buckets, prevents duplicate/late picks, settles points and refreshes leaderboard data. |
 | M5 Chat | PASS | Applies the per-user rate limit before moderation, uses local moderation on provider outage, and gates admin deletion. |
