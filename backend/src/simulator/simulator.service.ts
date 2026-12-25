@@ -648,18 +648,6 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       legal: roll.legal,
       wicket: roll.wicket,
     });
-    await this.commentary.create(
-      [
-        {
-          matchId: publicId,
-          seq: newSeq,
-          cycle: match.cycle,
-          text: commentaryText,
-          source: "fallback",
-        },
-      ],
-      { session, ordered: true },
-    );
     await this.outbox.create(
       [
         {

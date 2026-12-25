@@ -49,7 +49,7 @@ export class GroqProvider implements AiProvider {
         aiProviderErrors.inc({ provider: this.name, code });
         // Model rotation helps with invalid/retired IDs; it cannot clear an
         // account quota or credential failure, so do not spend another call.
-        if (status && status !== 400 && status !== 404) throw error;
+        if (status !== 400 && status !== 404) throw error;
         if (candidate === models[models.length - 1]) throw error;
         this.logger.warn(`Groq model failed; retrying default model (${code})`);
       }

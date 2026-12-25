@@ -50,7 +50,7 @@ export class GeminiProvider implements AiProvider {
         aiProviderErrors.inc({ provider: this.name, code });
         // Only retry another model when the selected model is unavailable.
         // Quota, credentials, and transient service errors are provider-wide.
-        if (status && status !== 400 && status !== 404) throw error;
+        if (status !== 400 && status !== 404) throw error;
         if (candidate === models[models.length - 1]) throw error;
         this.logger.warn(
           `Gemini model failed; retrying fallback model (${code})`,
