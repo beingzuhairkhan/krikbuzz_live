@@ -29,7 +29,11 @@ export class GroqProvider implements AiProvider {
       this.config.get<string>("GROQ_MODEL") ||
       process.env.GROQ_MODEL ||
       "llama-3.1-8b-instant";
-    const models = [...new Set([model, "llama-3.1-8b-instant"])];
+    const models = [...new Set([
+      model,
+      "llama-3.1-8b-instant",
+      "openai/gpt-oss-20b",
+    ])];
     let lastError: unknown;
     for (const candidate of models) {
       try {
@@ -43,7 +47,9 @@ export class GroqProvider implements AiProvider {
             ? "timeout"
             : "network";
         aiProviderErrors.inc({ provider: this.name, code });
-        if (status === 401 || status === 403) throw error;
+        // Model rotation helps with invalid/retired IDs; it cannot clear an
+        // account quota or credential failure, so do not spend another call.
+        if (status && status !== 400 && status !== 404) throw error;
         if (candidate === models[models.length - 1]) throw error;
         this.logger.warn(`Groq model failed; retrying default model (${code})`);
       }

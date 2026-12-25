@@ -29,9 +29,12 @@ export class GeminiProvider implements AiProvider {
       this.config.get<string>("GEMINI_MODEL") ||
       process.env.GEMINI_MODEL ||
       "gemini-2.5-flash-lite";
-    const models = [
-      ...new Set([model, "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"]),
-    ];
+    const models = [...new Set([
+      model,
+      "gemini-2.5-flash-lite",
+      "gemini-3.5-flash-lite",
+      "gemini-3.8-flash",
+    ])];
     let lastError: unknown;
     for (const candidate of models) {
       try {
@@ -45,7 +48,9 @@ export class GeminiProvider implements AiProvider {
             ? "timeout"
             : "network";
         aiProviderErrors.inc({ provider: this.name, code });
-        if (status === 401 || status === 403) throw error;
+        // Only retry another model when the selected model is unavailable.
+        // Quota, credentials, and transient service errors are provider-wide.
+        if (status && status !== 400 && status !== 404) throw error;
         if (candidate === models[models.length - 1]) throw error;
         this.logger.warn(
           `Gemini model failed; retrying fallback model (${code})`,

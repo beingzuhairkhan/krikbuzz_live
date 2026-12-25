@@ -162,7 +162,8 @@ export class AiRouterService implements OnModuleDestroy {
             );
             const isPermanent = status === 401 || status === 403;
             this.recordFailure(provider.name);
-            if (isPermanent) break; // do not retry invalid credentials
+            if (isPermanent || status === 429 || (status && status < 500))
+              break; // provider/model errors are not helped by a retry
             if (attempt > this.maxRetries) break;
             const retryAfter = (err as { retryAfter?: number }).retryAfter;
             const backoff = Math.min(
