@@ -26,6 +26,7 @@ vi.mock("@/stores/match.store", () => ({
       matchId: string;
       connection: "offline" | "connecting";
       loadError: typeof matchLoadError.current;
+      setLoadError: (error: typeof matchLoadError.current) => void;
     }) => unknown,
   ) =>
     selector({
@@ -33,6 +34,9 @@ vi.mock("@/stores/match.store", () => ({
       matchId: matchConnection.matchId,
       connection: matchConnection.status,
       loadError: matchLoadError.current,
+      setLoadError: (error) => {
+        matchLoadError.current = error;
+      },
     }),
 }));
 

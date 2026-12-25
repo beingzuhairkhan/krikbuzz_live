@@ -5,7 +5,7 @@ import { ArrowLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode } from "react";
-import { api } from "@/lib/api/client";
+import { ApiError, api } from "@/lib/api/client";
 import { useMatchSocket } from "@/hooks/useMatchSocket";
 import { useMatchStore } from "@/stores/match.store";
 import { ErrorState, MatchSkeleton } from "@/components/ui/feedback";
@@ -30,9 +30,27 @@ export function MatchShell({ matchId, children }: { matchId: string; children: R
   const activeMatchId = useMatchStore((state) => state.matchId);
   const connection = useMatchStore((state) => state.connection);
   const loadError = useMatchStore((state) => state.loadError);
+  const setLoadError = useMatchStore((state) => state.setLoadError);
   const query = useQuery({
     queryKey: ["match", matchId],
-    queryFn: () => api.match(matchId),
+    queryFn: async () => {
+      try {
+        const result = await api.match(matchId);
+        setLoadError(null);
+        return result;
+      } catch (error) {
+        setLoadError(
+          error instanceof ApiError
+            ? { status: error.status, message: error.message }
+            : {
+                status: 0,
+                message:
+                  error instanceof Error ? error.message : "Unable to load this match.",
+              },
+        );
+        throw error;
+      }
+    },
   });
   const snapshot = match?.publicId === matchId ? match : query.data;
 
