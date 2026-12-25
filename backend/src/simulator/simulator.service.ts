@@ -424,18 +424,8 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       .exec();
     if (!match) throw new NotFoundException("Match not found");
 
-    // Conditional update on version (optimistic lock).
+    // The final match write claims this version in the same transaction.
     const expectedVersion = match.version;
-    const claimed = await this.matches
-      .updateOne(
-        { publicId, version: expectedVersion },
-        { $inc: { version: 1 } },
-        { session },
-      )
-      .exec();
-    if (claimed.modifiedCount === 0) {
-      return { skipped: "version-conflict" };
-    }
 
     const newSeq = match.lastSeq + 1;
 
@@ -511,22 +501,25 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     const nextState = result.nextState;
     const overCompleted = result.delivery.overCompleted;
     const currentOver = scoreState.currentOver;
-    const previousOverDeliveries = await this.deliveries
-      .find({
-        matchId: publicId,
-        cycle: match.cycle,
-        innings: match.innings,
-        over: currentOver,
-      })
-      .select({ totalRuns: 1 })
-      .session(session)
+    const overKey = {
+      matchId: publicId,
+      cycle: match.cycle,
+      innings: match.innings,
+      over: currentOver,
+    };
+    const overState = await this.overStates
+      .findOneAndUpdate(
+        overKey,
+        {
+          $inc: { totalRuns: result.delivery.totalRuns },
+          $set: { status: "locked" },
+          $setOnInsert: overKey,
+        },
+        { upsert: true, new: true, session, setDefaultsOnInsert: true },
+      )
       .lean()
       .exec();
-    const totalOverRuns =
-      previousOverDeliveries.reduce(
-        (sum, delivery) => sum + delivery.totalRuns,
-        0,
-      ) + result.delivery.totalRuns;
+    const totalOverRuns = overState?.totalRuns ?? result.delivery.totalRuns;
 
     // Innings end?
     const inningsEnded = isInningsComplete(nextState, OVER_LIMIT);
@@ -625,8 +618,9 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
     }
     const matchWrite = await this.matches
       .updateOne(
-        { publicId, version: expectedVersion + 1 },
+        { publicId, version: expectedVersion },
         {
+          $inc: { version: 1 },
           $set: {
             ...matchUpdate,
           },
@@ -721,24 +715,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
       { session, ordered: true },
     );
 
-    const overKey = {
-      matchId: publicId,
-      cycle: match.cycle,
-      innings: match.innings,
-      over: currentOver,
-    };
-    await this.overStates
-      .updateOne(
-        overKey,
-        { $set: { status: "locked" }, $setOnInsert: overKey },
-        { upsert: true, session },
-      )
-      .exec();
-
     if (overCompleted || inningsEnded) {
-      await this.overStates
-        .updateOne(overKey, { $set: { totalRuns: totalOverRuns } }, { session })
-        .exec();
       await this.predictions.settleOver(
         publicId,
         match.cycle,
