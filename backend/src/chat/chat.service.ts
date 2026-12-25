@@ -92,7 +92,7 @@ export class ChatService {
               idempotencyKey: idempotencyKey ?? null,
             },
           ],
-          { session },
+          { session, ordered: true },
         );
         const createdAt = createdDocument.get("createdAt") as Date;
         const result = {
@@ -121,7 +121,7 @@ export class ChatService {
               },
             },
           ],
-          { session },
+          { session, ordered: true },
         );
         return result;
       },

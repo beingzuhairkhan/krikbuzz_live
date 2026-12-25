@@ -358,7 +358,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
               },
             },
           ],
-          { session },
+          { session, ordered: true },
         );
       });
       if (rolled) this.logger.log("Match cycle rollover completed");
@@ -568,7 +568,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
           commitTs,
         },
       ],
-      { session },
+      { session, ordered: true },
     );
 
     // Update match snapshot atomically with the delivery write.
@@ -653,7 +653,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
           source: "fallback",
         },
       ],
-      { session },
+      { session, ordered: true },
     );
     await this.outbox.create(
       [
@@ -715,7 +715,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             ]
           : []),
       ],
-      { session },
+      { session, ordered: true },
     );
 
     const overKey = {
@@ -760,7 +760,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             },
           },
         ],
-        { session },
+        { session, ordered: true },
       );
     }
 
@@ -779,7 +779,7 @@ export class SimulatorService implements OnModuleInit, OnModuleDestroy {
             },
           },
         ],
-        { session },
+        { session, ordered: true },
       );
     }
 

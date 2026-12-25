@@ -111,7 +111,7 @@ export class PredictionsService {
                 bucket: dto.bucket,
               },
             ],
-            { session },
+            { session, ordered: true },
           );
           return {
             id: String(created._id),

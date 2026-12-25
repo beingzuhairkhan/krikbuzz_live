@@ -222,7 +222,7 @@ export class CommentaryService {
               },
             },
           ],
-          { session },
+          { session, ordered: true },
         );
       });
     } finally {
